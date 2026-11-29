@@ -638,10 +638,11 @@ def normalize_authlog_line(line, default_source, year=None, now=None):
         stamp = f"{bsd[0]} {int(bsd[1]):02d} {bsd[2]}"
         try:
             dt = datetime.strptime(f"{year or now.year} {stamp}", "%Y %b %d %H:%M:%S").replace(tzinfo=timezone.utc)
+            if year is None and dt > now + MAX_FUTURE:
+                # Feb 29 rolled back into a non-leap year is invalid too.
+                dt = dt.replace(year=dt.year - 1)
         except ValueError:
             raise EventError("unparseable timestamp")
-        if year is None and dt > now + MAX_FUTURE:
-            dt = dt.replace(year=dt.year - 1)
         ts_value = iso(dt)
 
     message = parts["msg"]
