@@ -99,6 +99,13 @@ class AuthlogTests(unittest.TestCase):
         with self.assertRaises(EventError):
             normalize_authlog_line("hello world", "a", now=NOW)
 
+    def test_impossible_bsd_dates_rejected(self):
+        # Feb 30, and Feb 29 rolled back from a leap year into a non-leap one, are EventError.
+        now = datetime(2028, 1, 15, tzinfo=timezone.utc)
+        for stamp in ("Feb 30 10:00:00", "Feb 29 10:00:00", "Jan 10 25:61:99"):
+            with self.subTest(stamp=stamp), self.assertRaisesRegex(EventError, "unparseable timestamp"):
+                normalize_authlog_line(f"{stamp} h sshd[1]: Invalid user x from 192.0.2.1 port 1", "a", now=now)
+
 
 class PayloadTests(unittest.TestCase):
     def test_mixed_valid_and_invalid_reports_positions(self):
@@ -107,6 +114,13 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual([r["index"] for r in rejections], [2, 3])
         self.assertNotIn("not json", str(rejections))  # content is never echoed back
+
+    def test_authlog_bad_date_rejects_only_that_line(self):
+        text = ("Feb 29 10:00:00 h sshd[1]: Invalid user x from 192.0.2.1 port 1\n"
+                "Jan 10 10:00:00 h sshd[1]: Invalid user y from 192.0.2.2 port 1\n")
+        events, rejections = parse_payload(text, "authlog", "x", now=datetime(2028, 1, 15, tzinfo=timezone.utc))
+        self.assertEqual([e["user"] for e in events], ["y"])
+        self.assertEqual(rejections, [{"index": 1, "reason": "unparseable timestamp"}])
 
     def test_csv(self):
         text = "timestamp,event_type,user,src_ip\n2026-09-15T10:00:00Z,auth_failure,bob,10.0.0.1\n,,,\n"
