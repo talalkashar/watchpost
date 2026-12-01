@@ -655,7 +655,8 @@ async function main() {
   process.exit(failures.length ? 1 : 0);
 }
 
-// The signed-out landing (SIEM_PUBLIC_DEMO=1) on its own server: landing, sign-in card, demo entry, history.
+// The signed-out front door (SIEM_PUBLIC_DEMO=1): a visitor lands straight in the read-only console, the
+// Watchpost wordmark opens the overview page, and sign out reaches the operator card.
 async function checkPublicDemo(browser) {
   const port = Number(PORT) + 1;
   const base = `http://127.0.0.1:${port}/`;
@@ -672,40 +673,42 @@ async function checkPublicDemo(browser) {
       page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
       page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/api/auth/demo")) demoPosts += 1; });
       await page.goto(base);
-      await page.waitForSelector("#landing:not([hidden])");
-      await page.waitForTimeout(800);
-      await auditView(page, "landing", width);
-      const cta = await page.evaluate(() => document.querySelector("#landing-enter").getBoundingClientRect().bottom);
-      check(cta <= height, `${width}px landing CTA above the fold (${Math.round(cta)} of ${height})`);
-      check((await page.textContent("#stage-key")).startsWith("Globe"), `${width}px the stage says what it shows`);
-
-      await page.click("#landing-signin");
-      await page.waitForSelector("#login-view:not([hidden])");
-      check(page.url().endsWith("#signin") && await page.isHidden("#landing"), `${width}px Sign in opens the card as its own history entry`);
-      await page.goBack();
-      await page.waitForSelector("#landing:not([hidden])");
-      check(await page.isHidden("#login-view"), `${width}px Back from the sign-in card returns to the landing`);
-
-      await page.click("#landing-enter");
       await page.waitForSelector("body.authed");
       await page.waitForTimeout(800);
-      check(page.url().endsWith("#dashboard") && (await page.textContent("#who-name")).includes("read-only"), `${width}px Enter opens the read-only console`);
+      await auditView(page, "console", width);
+      check(page.url().endsWith("#dashboard") && (await page.textContent("#who-name")).includes("read-only"),
+        `${width}px a signed-out visit lands straight inside the read-only console`);
+      check(demoPosts === 1, `${width}px one password-free demo session is opened (${demoPosts})`);
+
+      // The overview link and the Powered by Artery credit live on the console chrome (the More sheet on phones).
+      const chrome = await page.evaluate(() => ({
+        about: document.querySelector(".rail-about")?.getAttribute("href") || null,
+        credit: document.querySelector(".rail-foot .credit")?.getAttribute("href") || null,
+      }));
+      check(chrome.about === "/overview", `${width}px the Watchpost wordmark links to the overview page`);
+      check(/arterysystems\.com/.test(chrome.credit || ""), `${width}px Powered by Artery is in the console footer`);
+
       if (width <= 400) {
         const pad = await page.evaluate(() => ({ pad: parseFloat(getComputedStyle(document.querySelector("#main")).paddingBottom),
           bar: document.querySelector("#tabbar").getBoundingClientRect().height }));
         check(pad.pad >= pad.bar, `${width}px main clears the tab bar (padding ${pad.pad} >= ${pad.bar})`);
         check(await page.isVisible("#strip .strip-home"), `${width}px the status strip carries the Watchpost logo`);
       }
-      await page.goBack();
-      await page.waitForSelector("#landing:not([hidden])");
-      check(!(await page.evaluate(() => document.body.classList.contains("authed"))), `${width}px Back from the console returns to the landing`);
-      await page.click("#landing-enter");
+
+      // Sign out opens the operator sign-in card; Back returns to the live console with a fresh demo session.
+      await page.click("#logout");
+      await page.waitForSelector("#login-view:not([hidden])");
+      check(page.url().endsWith("#signin"), `${width}px sign out opens the operator sign-in card`);
+      await page.click("#landing-back");
       await page.waitForSelector("body.authed");
-      check(demoPosts === 1, `${width}px entering again resumes the demo session (${demoPosts} demo sign-in)`);
-      await page.click(width <= 400 ? "#strip .strip-home" : "#rail .brand-home");
-      await page.waitForSelector("#landing:not([hidden])");
-      ok(`${width}px the logo links the demo viewer back to the landing`);
-      check(!errors.length, `${width}px no JS errors on the landing${errors.length ? `: ${errors.join(" | ")}` : ""}`);
+      check(demoPosts === 2, `${width}px returning to the live view opens a fresh demo session (${demoPosts})`);
+
+      // The website-style overview page resolves.
+      await page.goto(`${base}overview`);
+      await page.waitForSelector("main#main");
+      check((await page.title()).includes("Watchpost"), `${width}px /overview resolves`);
+
+      check(!errors.length, `${width}px no JS errors${errors.length ? `: ${errors.join(" | ")}` : ""}`);
       await ctx.close();
     }
   } finally {
