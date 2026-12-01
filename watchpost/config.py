@@ -276,6 +276,9 @@ class Config:
     # Attack storyline auto-replay for public demos (off unless SIEM_DEMO_LOOP=<minutes between runs>).
     demo_loop_minutes: int = 0
     demo_loop_speed: float = 1.0
+    # Public live landing (off unless SIEM_PUBLIC_DEMO=1): a password-free read-only viewer session and an
+    # aggregate-only pulse for the signed-out page. Needs an enabled `viewer` user without MFA.
+    public_demo: bool = False
     # HMAC key for the hash-chained audit log. Unset: plain SHA-256, which detects edits but not a full rewrite.
     audit_key: str | None = None
     # Tiered retention (retention.py). Off, and nothing is ever deleted, unless retention_hot_days is set.
@@ -338,6 +341,7 @@ class Config:
         self.trust_proxy = _coerce_flag("SIEM_TRUST_PROXY", self.trust_proxy, False)
         self.demo_loop_minutes = _coerce_int("SIEM_DEMO_LOOP", self.demo_loop_minutes, 0, _INT_MAX, 0)
         self.demo_loop_speed = _coerce_speed(self.demo_loop_speed)
+        self.public_demo = _coerce_flag("SIEM_PUBLIC_DEMO", self.public_demo, False)
         self.audit_key = _coerce_secret("SIEM_AUDIT_KEY", self.audit_key)
 
     @classmethod
@@ -370,6 +374,7 @@ class Config:
             trust_proxy=os.environ.get("SIEM_TRUST_PROXY"),
             demo_loop_minutes=os.environ.get("SIEM_DEMO_LOOP"),
             demo_loop_speed=os.environ.get("SIEM_DEMO_LOOP_SPEED"),
+            public_demo=os.environ.get("SIEM_PUBLIC_DEMO"),
             audit_key=os.environ.get("SIEM_AUDIT_KEY"),
             retention_hot_days=_days("SIEM_RETENTION_HOT_DAYS"),
             retention_warm_days=_days("SIEM_RETENTION_WARM_DAYS"),

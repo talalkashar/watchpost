@@ -275,8 +275,9 @@ def _consume_slot(conn, user_id, attempt, challenge=None):
                         " AND challenge IS ? AND expires_at > ?", (user_id, attempt, challenge, now_iso())).rowcount
 
 
-def _start_session(conn, user, ttl_seconds, detail=None):
-    conn.execute("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?", (user["id"],))
+def _start_session(conn, user, ttl_seconds, detail=None, *, reset_failures=True):
+    if reset_failures:
+        conn.execute("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?", (user["id"],))
     token = secrets.token_urlsafe(32)
     csrf = secrets.token_urlsafe(24)
     created = now_iso()
@@ -289,6 +290,24 @@ def _start_session(conn, user, ttl_seconds, detail=None):
     conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now_iso(),))
     audit(conn, user["username"], "login", None, detail)
     return token, csrf, {"username": user["username"], "role": user["role"]}
+
+
+DEMO_SESSION_MAX_SECONDS = 7200
+
+
+def demo_session(conn, ttl_seconds):
+    """A password-free session for the public read-only `viewer` account (SIEM_PUBLIC_DEMO=1).
+
+    Only the account named `viewer` with the viewer role, enabled and without MFA qualifies; anything
+    else is a 404, as if the route did not exist. The password path and its failure counter are not
+    touched, so strangers mistyping the published viewer password cannot lock this door.
+    """
+    with transaction(conn):
+        user = conn.execute("SELECT * FROM users WHERE username = 'viewer'").fetchone()
+        if user is None or user["role"] != "viewer" or user["disabled"] or user["totp_secret"]:
+            raise AuthError("not found", 404)
+        return _start_session(conn, user, min(ttl_seconds, DEMO_SESSION_MAX_SECONDS), {"via": "public_demo"},
+                              reset_failures=False)
 
 
 # Same cap as create-user. A longer value is never passed to PBKDF2.

@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, unquote_plus, urlparse
 
 from . import (__version__, assets, attack, auth, case_record, dashboard_views, ecs, engine, entities, geo, graph, hunt, improve, incidents,
-               masking, playbooks, portability, queries, report, retention, search_rules, sigma, simulate, sources, static_assets, storyline, stream,
+               masking, playbooks, portability, public, queries, report, retention, search_rules, sigma, simulate, sources, static_assets, storyline, stream,
                threat_intel, triage)
 from . import backtest as backtest_mod
 from .ratelimit import TokenBucketLimiter
@@ -139,6 +139,10 @@ class App:
             # cheap thing to repeat and get the tight bucket; rule proposals and approvals get their own.
             self.backtest_limiter = TokenBucketLimiter(BACKTEST_BURST, BACKTEST_PER_MINUTE)
             self.change_backtest_limiter = TokenBucketLimiter(CHANGE_BACKTEST_BURST, BACKTEST_PER_MINUTE)
+        # The password-free demo door gets its own per-IP bucket sized like the login one (10 a minute by
+        # default), and it stays on even when the general rate limits are off.
+        self.demo_limiter = (TokenBucketLimiter(config.login_rate_burst, config.login_rate_per_minute)
+                             if config.public_demo else None)
         self.health_snapshot = HealthSnapshot(self.conn, config.db_path)
         self.storyline = storyline.Runner(self.conn)
 
@@ -194,6 +198,27 @@ def login_mfa(req):
                                           req.app.config.session_ttl_seconds)
     req.set_cookie = token
     return _masked_flag(req.conn, user, {"user": user, "csrf_token": csrf})
+
+
+@route("POST", "/api/auth/demo", role="public", csrf=False)
+def login_demo(req):
+    """Enter the public live demo as the read-only viewer, without a password. Off unless SIEM_PUBLIC_DEMO=1."""
+    if not req.app.config.public_demo:
+        raise ApiError(404, "not found")
+    allowed, retry_after = req.app.demo_limiter.allow(req._client_ip())
+    if not allowed:
+        raise ApiError(429, f"too many demo sessions; retry in {retry_after} s")
+    token, csrf, user = auth.demo_session(req.conn, req.app.config.session_ttl_seconds)
+    req.set_cookie = token
+    return _masked_flag(req.conn, user, {"user": user, "csrf_token": csrf})
+
+
+@route("GET", "/api/public/pulse", role="public")
+def public_pulse(req):
+    """Aggregates for the signed-out live landing: counts, synthetic cities, rule ids. Off unless SIEM_PUBLIC_DEMO=1."""
+    if not req.app.config.public_demo:
+        raise ApiError(404, "not found")
+    return public.pulse(req.conn, req.app.config, req.app.storyline.snapshot().get("running", False))
 
 
 def _masked_flag(conn, user, payload):

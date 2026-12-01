@@ -211,16 +211,43 @@ function showLogin() {
   graphModule?.unmount();
   viewRevision++;
   state.focusSearch = false;
-  state.user = null; state.csrf = null;
+  state.user = null; state.csrf = null; state.here = null; state.from = null;
   document.title = consoleTitle(false);
   Live.stop();
   document.body.classList.remove("authed");
-  $("#login-view").hidden = false;
-  Motion.intro($("#login-view"));
   mfaStep(null);
   $("#rail").hidden = true; $("#strip").hidden = true; $("#who").hidden = true;
+  setTabbar(false);
   render();
+  showLanding();
 }
+
+// Signed out on a server with SIEM_PUBLIC_DEMO=1: the live landing instead of the sign-in card.
+// Any other server answers 404 for the pulse and keeps today's card; that answer is remembered.
+let landingModule = null, landingOff = false;
+function signInCard() {
+  document.documentElement.classList.remove("wp-deciding");
+  landingModule?.stop();
+  $("#landing-back").hidden = landingOff;
+  $("#login-view").hidden = false;
+  Motion.intro($("#login-view"));
+}
+function showLanding() {
+  $("#login-view").hidden = true;
+  if (landingOff) return signInCard();
+  import("./landing.js").then(async (m) => {
+    landingModule = m;
+    const on = !state.user && await m.start();
+    document.documentElement.classList.remove("wp-deciding");
+    if (state.user) return m.stop();
+    if (!on) { landingOff = true; signInCard(); }
+  }).catch(() => { landingOff = true; if (!state.user) signInCard(); });
+}
+window.WatchpostEnter = (data, hash) => {
+  if (hash) history.replaceState(null, "", `#${hash}`);
+  onLogin(data);
+};
+window.WatchpostSignIn = () => { landingOff = true; signInCard(); };
 
 async function boot() {
   const strip = $("#strip");
@@ -240,14 +267,17 @@ async function boot() {
       if (data.mfa_required) mfaStep(data.mfa_token); else onLogin(data);
     } catch (e) { $("#login-error").textContent = e.message; }
   });
+  $("#landing-signin").addEventListener("click", () => { signInCard(); $("#login-form input").focus(); });
+  $("#landing-back").addEventListener("click", () => { mfaStep(null); $("#login-view").hidden = true; showLanding(); });
   $("#logout").addEventListener("click", async () => { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); showLogin(); });
   document.querySelectorAll("#nav button").forEach((b) => b.addEventListener("click", () => {
     const menuOpen = $("#rail").classList.contains("menu-open");
     go(b.dataset.view);
-    if (menuOpen) { setMenu(false); $("#nav-toggle").focus(); }  // the button just clicked is about to be hidden
+    if (menuOpen) { setMenu(false); (phone.matches ? $("#tab-more") : $("#nav-toggle")).focus(); }  // the button just clicked is about to be hidden
   }));
   $("#nav-toggle").addEventListener("click", () => setMenu($("#nav-toggle").getAttribute("aria-expanded") !== "true"));
   $("#kbd-help").addEventListener("click", shortcutHelp);
+  buildTabbar();
   $("#modal").addEventListener("close", () => {
     // Back to the trigger; if a re-render removed it, to <main>, so focus never stays in the closed dialog.
     const back = modalReturn && modalReturn.isConnected && modalReturn !== document.body ? modalReturn : $("#main");
@@ -302,8 +332,11 @@ function mfaStep(mfaToken) {
 function onLogin(data) {
   state.user = data.user; state.csrf = data.csrf_token;
   $("#login-view").hidden = true;
+  landingModule?.stop();
+  document.documentElement.classList.remove("wp-deciding");
   document.body.classList.add("authed");
   $("#rail").hidden = false; $("#strip").hidden = false; $("#who").hidden = false;
+  setTabbar(true);
   const { username, role } = data.user;
   const name = role === "viewer" && username === "viewer" ? "Viewer" : username;
   $("#who-name").textContent = `${name} · ${role === "viewer" ? "read-only" : role}`;
@@ -317,10 +350,103 @@ function onLogin(data) {
 
 function go(view, id) { location.hash = id ? `${view}/${id}` : view; }
 
-// Narrow screens fold the nav behind a Menu button (CSS shows the button below 760px only).
+// Narrow screens fold the nav into a sheet opened by the tab bar's More button (and the Menu button it replaced).
+const phone = matchMedia("(max-width: 760px)");
+const CORE_VIEWS = ["dashboard", "graph", "incidents", "alerts"];
+// Menu labels are short; the page titles they open are longer. Hovering or a screen reader gets the full title.
+const PAGE_TITLES = { graph: "Investigation graph", events: "Event search", overview: "Metrics overview",
+  rules: "Detection rules", coverage: "ATT&CK coverage", health: "System health", account: "Account security", admin: "Administration" };
+let moreLabel = "More";
 function setMenu(open) {
-  $("#rail").classList.toggle("menu-open", open);
+  const rail = $("#rail");
+  const wasOpen = rail.classList.contains("menu-open");
+  rail.classList.toggle("menu-open", open);
   $("#nav-toggle").setAttribute("aria-expanded", String(open));
+  const more = $("#tab-more");
+  if (!more) return;
+  const sheet = open && phone.matches;
+  $("#sheet-scrim").hidden = !sheet;
+  $("#main").inert = sheet; $("#strip").inert = sheet;
+  more.setAttribute("aria-expanded", String(open));
+  more.querySelector(".tab-label").textContent = open ? "Close" : moreLabel;
+  // Focus the current tool when it lives in the sheet (that also scrolls it into view), else the first one.
+  if (sheet && !wasOpen) (rail.querySelector("#nav button[aria-current=page]:not([hidden])") || rail.querySelector("#nav button:not([hidden])"))?.focus();
+  if (!open && wasOpen && rail.contains(document.activeElement)) more.focus();
+}
+function setTabbar(on) { $("#tabbar").hidden = !on; if (!on) setMenu(false); }
+
+function buildTabbar() {
+  const bar = $("#tabbar");
+  const ns = "http://www.w3.org/2000/svg";
+  const dots = document.createElementNS(ns, "svg");
+  dots.setAttribute("viewBox", "0 0 16 16"); dots.setAttribute("aria-hidden", "true");
+  for (const x of [3, 8, 13]) {
+    const c = document.createElementNS(ns, "circle");
+    for (const [k, v] of Object.entries({ cx: x, cy: 8, r: 1.3 })) c.setAttribute(k, v);
+    dots.append(c);
+  }
+  for (const view of CORE_VIEWS) {
+    const src = $(`#nav button[data-view="${view}"]`);
+    const b = el("button", { type: "button", "data-view": view, onclick: () => go(view) },
+      src.querySelector("svg").cloneNode(true), el("span", { class: "tab-label" }, src.textContent.trim()));
+    bar.append(b);
+  }
+  bar.append(el("button", { type: "button", id: "tab-more", "aria-controls": "rail", "aria-expanded": "false",
+    onclick: () => setMenu(!$("#rail").classList.contains("menu-open")) },
+  dots,
+  el("span", { class: "tab-label" }, "More")));
+  $("#sheet-scrim").addEventListener("click", () => setMenu(false));
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && $("#rail").classList.contains("menu-open") && !$("#modal").open) { ev.preventDefault(); setMenu(false); }
+  });
+  phone.addEventListener("change", () => setMenu(false));
+  const strip = $("#strip"), toggle = $("#status-toggle");
+  const expand = (on) => { strip.classList.toggle("expanded", on); toggle.setAttribute("aria-expanded", String(on)); };
+  toggle.addEventListener("click", (ev) => { ev.stopPropagation(); expand(!strip.classList.contains("expanded")); });
+  // The whole compact strip is a large tap target on a phone; the button is the accessible control.
+  strip.addEventListener("click", (ev) => { if (phone.matches && !ev.target.closest("a, button")) expand(!strip.classList.contains("expanded")); });
+  for (const [view, title] of Object.entries(PAGE_TITLES)) {
+    const b = $(`#nav button[data-view="${view}"]`);
+    if (b) b.title = title;
+  }
+}
+
+function syncTabbar(view) {
+  const core = CORE_VIEWS.includes(view);
+  for (const b of document.querySelectorAll("#tabbar [data-view]")) {
+    const on = b.dataset.view === view;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+  const more = $("#tab-more");
+  if (!more) return;
+  const inSheet = !core && $(`#nav button[data-view="${view}"]`);
+  more.classList.toggle("active", !core);
+  if (inSheet) more.setAttribute("aria-current", "page"); else more.removeAttribute("aria-current");
+  moreLabel = inSheet ? navLabel(view) : "More";
+  if (!$("#rail").classList.contains("menu-open")) more.querySelector(".tab-label").textContent = moreLabel;
+}
+const navLabel = (view) => $(`#nav button[data-view="${view}"]`)?.textContent.trim() || "";
+
+// Detail pages link back to where the analyst came from ("← Graph"), or to their list.
+function backLink(fallbackHash, fallbackLabel) {
+  const from = state.from || "";
+  const [view, id] = from.slice(1).split("/");
+  let label = "";
+  if (from && from !== location.hash) {
+    if (view === "incidents" && id) label = `Incident #${id}`;
+    else if (view === "alerts" && id) label = `Alert #${id}`;
+    else if (view !== "entity" && view !== state.view) label = navLabel(view);
+  }
+  return label ? el("a", { href: from }, `← ${label}`) : el("a", { href: fallbackHash }, fallbackLabel);
+}
+
+// A read-only viewer has no account or admin page. Send them to the dashboard and say why.
+function viewerRedirect() {
+  if (state.user?.role !== "viewer") return false;
+  toast("Read-only demo: account and admin are hidden");
+  setTimeout(() => { history.replaceState(null, "", "#dashboard"); route(); });
+  return true;
 }
 
 function route() {
@@ -328,6 +454,12 @@ function route() {
   const [view, id, ...rest] = ((location.hash === "#main" ? "" : location.hash.slice(1)) || "dashboard").split("/");
   viewRevision++;
   if (view !== "hunt" || id) state.focusSearch = false;  // / requests focus on the plain Hunt route
+  const here = `#${[view, id, ...rest].filter((p) => p !== undefined).join("/")}`;
+  if (state.here && state.here !== here) {
+    state.from = state.here;
+    window.scrollTo(0, 0);  // a new page starts at its top
+  }
+  state.here = here;
   state.view = view;
   state.viewId = id;
   document.body.dataset.view = view;
@@ -337,6 +469,7 @@ function route() {
     b.classList.toggle("active", b.dataset.view === view);
     if (b.dataset.view === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
+  syncTabbar(view);
   graphModule?.unmount();
   if (view !== "dashboard") Dash.unmount();
   const loading = el("p", { class: "muted", role: "status" }, "Loading…");
@@ -577,7 +710,7 @@ async function alertDetail(id) {
   });
 
   render(
-    el("p", {}, el("a", { href: "#alerts" }, "← All alerts")),
+    el("p", {}, backLink("#alerts", "← All alerts")),
     el("div", { class: "split" },
       el("div", {},
         el("div", { class: "card" },
@@ -860,7 +993,7 @@ async function incidentDetail(id) {
   actions.append(el("a", { class: "button", href: `/api/incidents/${id}/case.json`, download: "" }, "Case timeline (JSON)"));
   actions.append(el("a", { class: "button", href: `/api/incidents/${id}/case.md`, download: "" }, "Case timeline (Markdown)"));
   render(
-    el("p", {}, el("a", { href: "#incidents" }, "← Incidents")),
+    el("p", {}, backLink("#incidents", "← Incidents")),
     el("div", { class: "split" },
       el("div", {},
         el("div", { class: "card" },
@@ -965,7 +1098,7 @@ async function entityDetail(kind, value) {
   const counted = e.contributions.filter((c) => c.counted);
   const weights = Object.entries(e.severity_weights).map(([s, w]) => `${s} ${w}`).join(", ");
   render(
-    el("p", {}, el("a", { href: "#dashboard" }, "← Dashboard")),
+    el("p", {}, backLink("#dashboard", "← Dashboard")),
     el("div", { class: "card" },
       el("div", { class: "row" }, pill(ENTITY_KINDS[e.kind], "stage")),
       el("h1", { style: { marginTop: "8px" } }, e.value),
@@ -2238,7 +2371,8 @@ async function health() {
 
 // ---------- admin ----------
 async function admin() {
-  if (!can("admin")) return render(el("p", {}, "Admins only."));
+  if (viewerRedirect()) return;
+  if (!can("admin")) return render(el("p", {}, "Admins only."), el("p", {}, el("a", { href: "#dashboard" }, "← Dashboard")));
   const result = await readView("admin", () => Promise.all([api("/api/tokens"), api("/api/audit"), api("/api/assets"), api("/api/audit/verify"), api("/api/sessions"), api("/api/retention"), api("/api/threat-intel")]));
   if (!result) return;
   const [tokens, audit, inventory, chain, sessions, kept, intel] = result;
@@ -2334,6 +2468,7 @@ function sessionsTable(rows, base, redraw, showUser = false) {
 }
 
 async function account() {
+  if (viewerRedirect()) return;
   const result = await readView("account", () => Promise.all([api("/api/auth/mfa/status"), api("/api/auth/sessions")]));
   if (!result) return;
   const [mfa, sessions] = result;

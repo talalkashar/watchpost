@@ -31,6 +31,8 @@ services:
         value: "10"                             # replay the storyline every 10 minutes
       - key: SIEM_DEMO_LOOP_SPEED
         value: "1"
+      - key: SIEM_PUBLIC_DEMO
+        value: "1"                              # live landing at / with an "Enter the live console" button
       # All visitors arrive from Render's proxy, so the per-IP buckets are shared. Loosen them.
       - key: SIEM_LOGIN_RATE_BURST
         value: "60"

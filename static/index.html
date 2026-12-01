@@ -80,8 +80,11 @@
       <a class="credit" href="https://www.arterysystems.com/?utm_source=watchpost-nxxu.onrender.com&amp;utm_medium=referral&amp;utm_campaign=powered-by">Powered by Artery Systems</a>
     </div>
   </aside>
+  <nav id="tabbar" class="tabbar" aria-label="Primary" hidden></nav>
+  <div id="sheet-scrim" class="sheet-scrim" hidden></div>
 
   <header class="strip" id="strip" aria-label="Status" hidden>
+    <button type="button" id="status-toggle" class="status-toggle" aria-expanded="false" aria-controls="strip" aria-label="Status details"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
     <div class="strip-kpis">
       <div class="tile t-epm"><span class="tl">Events / min</span><span class="tv" id="k-epm">0</span><span class="spark" id="k-epm-spark"></span></div>
       <div class="tile"><span class="tl">Open alerts</span><span class="tv skel" id="k-open" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
@@ -100,7 +103,66 @@
   <div id="banner" class="banner" role="status" hidden></div>
 
   <main id="main" tabindex="-1">
+    <section id="landing" class="landing" aria-labelledby="landing-title" hidden>
+      <div class="landing-bar">
+        <span class="login-brand">
+          <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>
+          <b>Watchpost</b>
+        </span>
+        <span class="landing-bar-end">
+          <a class="landing-gh" href="https://github.com/talalkashar/watchpost">GitHub <span aria-hidden="true">↗</span></a>
+          <button type="button" id="landing-signin" class="ghost">Sign in</button>
+        </span>
+      </div>
+      <div class="landing-hero">
+        <p class="landing-kicker"><span class="live" id="landing-live" data-mode="live"><i></i><span id="landing-kicker-text">LIVE · attack replaying now</span></span></p>
+        <h1 id="landing-title">An open-source SIEM, catching an attack right now.</h1>
+        <p class="landing-lede">Ingests logs, detects and correlates attacks mapped to MITRE ATT&amp;CK, and helps you triage. This one is running now.</p>
+        <div class="stage" id="stage" data-mode="composite" data-render="flat">
+          <canvas class="stage-halo" aria-hidden="true"></canvas>
+          <div class="stage-flat" aria-hidden="true"></div>
+          <div class="stage-globe"><span class="orbit-bearing" aria-hidden="true"></span></div>
+          <p class="stage-caption" id="stage-caption" aria-live="polite"></p>
+          <div class="stage-switch" id="stage-switch" role="group" aria-label="Stage view">
+            <button type="button" data-stage-mode="composite" aria-pressed="true">Globe</button>
+            <button type="button" data-stage-mode="graph" aria-pressed="false">Graph</button>
+          </div>
+          <div class="stage-camera" role="group" aria-label="Stage camera">
+            <button type="button" data-stage-zoom="out" aria-label="Zoom out">−</button>
+            <button type="button" data-stage-zoom="in" aria-label="Zoom in">+</button>
+            <button type="button" data-stage-zoom="fit" aria-label="Fit to view">Fit</button>
+          </div>
+          <button type="button" class="stage-3d ghost" hidden>3D</button>
+        </div>
+        <div class="landing-kpis" id="landing-kpis" role="group" aria-label="Live numbers">
+          <button type="button" data-kpi="open" aria-pressed="false"><span class="tv skel" id="lk-open"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span><span class="tl">open alerts</span></button>
+          <button type="button" data-kpi="critical" aria-pressed="false" class="t-crit"><span class="tv skel" id="lk-critical"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span><span class="tl">critical</span></button>
+          <button type="button" data-kpi="incidents" aria-pressed="false"><span class="tv skel" id="lk-incidents"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span><span class="tl">incidents</span></button>
+          <button type="button" data-kpi="events" aria-pressed="false"><span class="tv skel" id="lk-events"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span><span class="tl">events</span></button>
+        </div>
+        <div class="landing-cta">
+          <button type="button" id="landing-enter" class="landing-enter">Enter the live console <span aria-hidden="true">→</span></button>
+          <a class="landing-local" href="https://github.com/talalkashar/watchpost#quick-start">Run it locally <span aria-hidden="true">↗</span></a>
+          <p class="error" id="landing-error" role="alert"></p>
+        </div>
+        <p class="landing-proof">Synthetic data · Pure Python · ATT&amp;CK mapped · <a href="https://github.com/talalkashar/watchpost">GitHub <span aria-hidden="true">↗</span></a></p>
+      </div>
+      <section class="landing-tools" aria-labelledby="landing-tools-title">
+        <h2 id="landing-tools-title">Inside the console</h2>
+        <div class="landing-cards">
+          <button type="button" class="landing-card" data-deeplink="graph"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 5 7 2-4 6z"/><circle cx="4" cy="4" r="2"/><circle cx="12" cy="7" r="2"/><circle cx="7" cy="13" r="1.8"/></svg><b>Investigation graph</b><span>Every alert, host, user and source address an incident touches, as one connected cluster.</span></button>
+          <button type="button" class="landing-card" data-deeplink="incidents"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1z"/><path d="M8 6v4M8 11.5v.5"/></svg><b>Incidents</b><span>Correlated alerts grouped into cases with a timeline, ATT&amp;CK tactics and a triage board.</span></button>
+          <button type="button" class="landing-card" data-deeplink="rules"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h10v12H3zM5.5 5h5M5.5 8h5M5.5 11h3"/></svg><b>Detection rules &amp; noise lab</b><span>The rules behind each alert, their review state, and how tuning them changes the noise.</span></button>
+        </div>
+      </section>
+      <footer class="login-footer">
+        <p>All data is synthetic.</p>
+        <p><a href="https://github.com/talalkashar/watchpost#quick-start">Run Watchpost locally</a></p>
+        <a class="credit" href="https://www.arterysystems.com/?utm_source=watchpost-nxxu.onrender.com&amp;utm_medium=referral&amp;utm_campaign=powered-by">Powered by Artery Systems</a>
+      </footer>
+    </section>
     <section id="login-view" class="login" aria-labelledby="sign-in-heading">
+      <button type="button" id="landing-back" class="ghost landing-back" hidden>← Back to live view</button>
       <div class="login-brand">
         <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>
         <b>Watchpost</b>

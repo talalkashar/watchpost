@@ -1,0 +1,121 @@
+"""The public live landing: a password-free viewer door and an aggregate-only pulse, both off by default."""
+
+import ipaddress
+import json
+import re
+import sqlite3
+
+from tests.helpers import Client, ServerTestCase
+from watchpost import graph, public
+
+IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+IPV6 = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Fa-f:])")
+
+
+class PublicDemoOffTests(ServerTestCase):
+    def test_both_routes_are_404_by_default(self):
+        self.assertFalse(self.config.public_demo)
+        anon = Client(self.base)
+        self.assertEqual(anon.get("/api/public/pulse")[0], 404)
+        self.assertEqual(anon.post("/api/auth/demo")[0], 404)
+        self.assertEqual(anon.get("/api/dashboard")[0], 401)
+
+
+class PublicDemoNoViewerTests(ServerTestCase):
+    def config_overrides(self):
+        return {"public_demo": True}
+
+    def setUp(self):
+        super().setUp()
+        with sqlite3.connect(self.db_path) as conn:  # an install that never created the demo viewer
+            conn.execute("DELETE FROM users WHERE username = 'viewer'")
+
+    def test_demo_without_viewer_is_404(self):
+        self.assertEqual(Client(self.base).post("/api/auth/demo")[0], 404)
+
+
+class PublicDemoTests(ServerTestCase):
+    def config_overrides(self):
+        return {"public_demo": True}
+
+    def setUp(self):
+        super().setUp()
+        public.clear_cache()
+
+    def test_demo_session_is_read_only_viewer(self):
+        anon = Client(self.base)
+        status, data, headers = anon.post("/api/auth/demo")
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["user"], {"username": "viewer", "role": "viewer"})
+        self.assertIn("wp_session=", headers.get("Set-Cookie", ""))
+        anon.csrf = data["csrf_token"]
+        self.assertEqual(anon.get("/api/dashboard")[0], 200)
+        self.assertEqual(anon.get("/api/auth/me")[1]["user"]["role"], "viewer")
+        self.assertEqual(anon.post("/api/demo/load", {"force": True})[0], 403)
+        self.assertEqual(anon.post("/api/alerts/1/status", {"status": "resolved"})[0], 403)
+
+    def test_demo_session_is_audited_and_short(self):
+        self.assertEqual(Client(self.base).post("/api/auth/demo")[0], 200)
+        with sqlite3.connect(self.db_path) as conn:
+            detail = conn.execute("SELECT detail FROM audit_log WHERE action = 'login' ORDER BY id DESC LIMIT 1").fetchone()[0]
+            created, expires = conn.execute(
+                "SELECT created_at, expires_at FROM sessions ORDER BY rowid DESC LIMIT 1").fetchone()
+        self.assertEqual(json.loads(detail), {"via": "public_demo"})
+        from watchpost.db import parse_iso
+        self.assertLessEqual((parse_iso(expires) - parse_iso(created)).total_seconds(), 7200 + 1)
+
+    def test_demo_does_not_touch_the_lockout_counter(self):
+        anon = Client(self.base)
+        for _ in range(2):
+            self.assertEqual(anon.login("viewer", "wrong-password-xx")[0], 401)
+        self.assertEqual(anon.post("/api/auth/demo")[0], 200)
+        with sqlite3.connect(self.db_path) as conn:
+            failed = conn.execute("SELECT failed_logins FROM users WHERE username = 'viewer'").fetchone()[0]
+        self.assertEqual(failed, 2)
+
+    def test_demo_refused_for_mfa_or_disabled_viewer(self):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE users SET totp_secret = 'JBSWY3DPEHPK3PXP' WHERE username = 'viewer'")
+        self.assertEqual(Client(self.base).post("/api/auth/demo")[0], 404)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE users SET totp_secret = NULL, disabled = 1 WHERE username = 'viewer'")
+        self.assertEqual(Client(self.base).post("/api/auth/demo")[0], 404)
+
+    def test_demo_is_rate_limited(self):
+        anon = Client(self.base)
+        codes = [anon.post("/api/auth/demo")[0] for _ in range(11)]
+        self.assertEqual(codes[:10], [200] * 10)
+        self.assertEqual(codes[10], 429)
+
+    def test_pulse_has_aggregates_and_no_identities(self):
+        admin = self.client("admin")
+        self.assertEqual(admin.post("/api/demo/load")[0], 200)
+        public.clear_cache()
+        status, pulse, headers = Client(self.base).get("/api/public/pulse")
+        self.assertEqual(status, 200, pulse)
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assertGreater(pulse["kpis"]["events"], 0)
+        self.assertGreater(pulse["kpis"]["open"], 0)
+        self.assertEqual(pulse["hq"]["name"], "Riverton HQ")
+        self.assertTrue(pulse["arcs"])
+        self.assertTrue(pulse["graph"]["nodes"])
+        for arc in pulse["arcs"]:
+            self.assertEqual(set(arc), {"city", "lat", "lon", "count", "severity", "incident"})
+        for node in pulse["graph"]["nodes"]:
+            self.assertLessEqual(set(node), {"type", "severity", "incident", "city"})
+
+        text = json.dumps(pulse)
+        self.assertIsNone(IPV4.search(text), IPV4.search(text) and IPV4.search(text).group())
+        for match in IPV6.findall(text):
+            with self.assertRaises(ValueError, msg=match):
+                ipaddress.ip_address(match)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            snap = graph.snapshot(conn)
+            titles = [r[0] for r in conn.execute("SELECT title FROM alerts")]
+            messages = [r[0] for r in conn.execute("SELECT message FROM events WHERE message != '' LIMIT 200")]
+        labels = {n["label"] for n in snap["nodes"] if n["type"] in ("user", "host", "src_ip", "incident")}
+        labels |= {n["title"] for n in snap["nodes"] if n["type"] == "alert"}
+        for value in sorted(labels | set(titles) | set(messages)):
+            if value:  # no stored identity or free text appears as a value
+                self.assertNotIn(json.dumps(value), text, value)
