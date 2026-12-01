@@ -4,7 +4,6 @@ const POLL_MS = 10000;
 const CAPTION_MS = 10000;
 const $ = (s) => document.querySelector(s);
 const fmt = (n) => (Number(n) || 0).toLocaleString("en-US");
-const SEV_WORD = { critical: "critical", high: "high", medium: "medium", low: "low", info: "info" };
 
 let stage = null, stagePromise = null, timer = 0, life = null, last = null;
 let captionAt = 0, captionTimer = 0, filter = null;
@@ -16,7 +15,20 @@ function ago(ts) {
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
   return `${Math.round(s / 3600)} h ago`;
 }
-const ruleName = (id) => String(id || "").replace(/_/g, " ");
+// The shipped rule ids in plain words, so a visitor reads what happened, not an identifier.
+const RULE_WORDS = {
+  brute_force_ip: "Brute-force login attempts", password_spray: "Password spray",
+  account_repeated_failures: "Repeated failed logins", success_after_failures: "Brute-force login succeeded",
+  off_hours_privileged_login: "Off-hours admin login", web_scanner: "Web vulnerability scan",
+  firewall_port_sweep: "Port sweep blocked", impossible_geo_login: "Impossible-travel login",
+  privilege_escalation_after_login: "Privilege escalation after login",
+  cloud_iam_change_by_new_principal: "Cloud IAM change by a new account", data_exfil_volume: "Large data transfer out",
+  unsanctioned_cloud_service: "Unsanctioned cloud service", cloud_logging_disabled: "Cloud audit logging stopped",
+  admin_action_from_new_source: "Admin action from a new address", log_source_silent: "Log source went silent",
+};
+const ruleName = (id) => RULE_WORDS[id] || String(id || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const KEY = { composite: "Globe: where attacks come from", graph: "Graph: how alerts link into incidents" };
+let note = null;  // what a pressed number is showing, until the stage picks something else
 
 async function fetchPulse(signal) {
   const res = await fetch("/api/public/pulse", { credentials: "same-origin", signal, headers: { Accept: "application/json" } });
@@ -50,14 +62,16 @@ function captionText() {
   const sel = stage?.selection();
   const pulse = last;
   if (!pulse) return "";
+  if (note) return note;
   if (sel?.arc) {
     const a = sel.arc;
-    return `${a.city} → ${pulse.hq.name}${a.incident != null ? ` · Incident ${a.incident}` : ""} · ${fmt(a.count)} events · ${SEV_WORD[a.severity] || a.severity}`;
+    // The arc's colour carries its severity; the words stay short enough for the phone's two lines in Graph mode.
+    return `${a.city} → ${pulse.hq.name}${a.incident != null ? ` · Incident ${a.incident}` : ""} · ${fmt(a.count)} events`;
   }
   if (sel?.incident != null) return `Incident ${sel.incident}`;
   const l = pulse.latest;
   if (!l) return `Watching ${pulse.hq.name}`;
-  return `${ruleName(l.rule)}${l.city ? ` · ${l.city} → ${pulse.hq.name}` : ""}${l.incident != null ? ` · Incident ${l.incident}` : ""} · ${ago(l.ts)}`;
+  return `${ruleName(l.rule)}${l.city ? `: ${l.city} → ${pulse.hq.name}` : ""}${l.incident != null ? ` · Incident ${l.incident}` : ""} · ${ago(l.ts)}`;
 }
 // aria-live, so it changes at most once per CAPTION_MS unless the visitor picked something.
 function caption(now = false) {
@@ -83,7 +97,7 @@ async function ensureStage() {
   if (stage) return stage;
   stagePromise ||= import("./hero-stage.js").then(({ createStage }) => {
     if (!life || life.signal.aborted) return null;
-    stage = createStage($("#stage"), { onSelect: () => caption(true) });
+    stage = createStage($("#stage"), { onSelect: () => { note = null; caption(true); } });
     return stage;
   });
   return stagePromise;
@@ -110,6 +124,7 @@ async function tick() {
 async function enter(hash, button) {
   const error = $("#landing-error");
   error.textContent = "";
+  if (window.WatchpostSession?.()) return window.WatchpostEnter(null, hash);  // the demo session is still open
   button.disabled = true;
   try {
     const res = await fetch("/api/auth/demo", { method: "POST", credentials: "same-origin",
@@ -133,21 +148,28 @@ function wire(signal) {
     on(b, "click", async () => {
       const s = await ensureStage();
       const kind = b.dataset.kpi;
+      note = null;
       if (kind === "critical") {
         const off = filter === "critical";
         pressKpi(off ? null : "critical");
         s?.focus({ severity: off ? null : "critical" });
+        const n = last?.kpis.critical ?? 0;
+        if (!off) note = `Showing ${fmt(n)} critical alert${n === 1 ? "" : "s"}`;
       } else if (kind === "incidents") {
         pressKpi("incidents");
         s?.focus({ severity: null });
         s?.cycleIncident();
       } else {
-        pressKpi(null);
+        const off = filter === kind;
+        pressKpi(off ? null : kind);
         s?.focus({ severity: null, incident: null });
+        const n = last?.kpis[kind] ?? 0;
+        if (!off) note = kind === "open" ? `Showing all ${fmt(n)} open alert${n === 1 ? "" : "s"}` : `${fmt(n)} events stored, all synthetic`;
       }
       caption(true);
     });
   }
+  on($("#stage-switch"), "click", () => { $("#stage-key").textContent = KEY[stage?.modeName] || KEY.composite; });
   on(document, "visibilitychange", () => { if (!document.hidden && life) tick(); else clearTimeout(timer); });
 }
 
@@ -191,7 +213,9 @@ export function stop() {
   stagePromise = null;
   last = null;
   filter = null;
+  note = null;
   pressKpi(null);
+  $("#stage-key").textContent = KEY.composite;
   document.body.classList.remove("landing-on");
   $("#landing").hidden = true;
   $("#stage-caption").replaceChildren();

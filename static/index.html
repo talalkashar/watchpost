@@ -42,8 +42,7 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <aside class="rail" id="rail" hidden>
     <div class="brand">
-      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>
-      <div><b>Watchpost</b><small>SOC console</small></div>
+      <a class="brand-home" href="#dashboard"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg><div><b>Watchpost</b><small>SOC console</small></div></a>
       <button type="button" id="nav-toggle" class="ghost nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
     </div>
     <nav id="nav" aria-label="Views">
@@ -84,12 +83,13 @@
   <div id="sheet-scrim" class="sheet-scrim" hidden></div>
 
   <header class="strip" id="strip" aria-label="Status" hidden>
+    <a class="brand-home strip-home" href="#dashboard" aria-label="Watchpost home"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></a>
     <button type="button" id="status-toggle" class="status-toggle" aria-expanded="false" aria-controls="strip" aria-label="Status details"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
     <div class="strip-kpis">
       <div class="tile t-epm"><span class="tl">Events / min</span><span class="tv" id="k-epm">0</span><span class="spark" id="k-epm-spark"></span></div>
-      <div class="tile"><span class="tl">Open alerts</span><span class="tv skel" id="k-open" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
-      <div class="tile t-crit"><span class="tl">Critical</span><span class="tv skel" id="k-crit" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
-      <div class="tile"><span class="tl">Incidents</span><span class="tv skel" id="k-inc" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
+      <div class="tile"><span class="tl">Open alerts<span class="tl-short" aria-hidden="true">Open</span></span><span class="tv skel" id="k-open" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
+      <div class="tile t-crit"><span class="tl">Critical<span class="tl-short" aria-hidden="true">Crit</span></span><span class="tv skel" id="k-crit" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
+      <div class="tile"><span class="tl">Incidents<span class="tl-short" aria-hidden="true">Inc</span></span><span class="tv skel" id="k-inc" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
     </div>
     <div class="tile"><span class="tl">Stored</span><span class="tv skel" id="k-events" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
     <div class="tile t-health"><span class="tl">Health</span><span class="checks" id="k-health"></span></div>
@@ -134,6 +134,7 @@
           </div>
           <button type="button" class="stage-3d ghost" hidden>3D</button>
         </div>
+        <p class="stage-key" id="stage-key">Globe: where attacks come from</p>
         <div class="landing-kpis" id="landing-kpis" role="group" aria-label="Live numbers">
           <button type="button" data-kpi="open" aria-pressed="false"><span class="tv skel" id="lk-open"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span><span class="tl">open alerts</span></button>
           <button type="button" data-kpi="critical" aria-pressed="false" class="t-crit"><span class="tv skel" id="lk-critical"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span><span class="tl">critical</span></button>

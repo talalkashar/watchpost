@@ -218,13 +218,18 @@ function showLogin() {
   mfaStep(null);
   $("#rail").hidden = true; $("#strip").hidden = true; $("#who").hidden = true;
   setTabbar(false);
+  consoleOn = false;
   render();
   showLanding();
 }
 
 // Signed out on a server with SIEM_PUBLIC_DEMO=1: the live landing instead of the sign-in card.
 // Any other server answers 404 for the pulse and keeps today's card; that answer is remembered.
-let landingModule = null, landingOff = false;
+// The landing is a history entry of its own ("/" or "#live", and "#signin" for the card), so a phone's Back
+// gesture from the console or the sign-in card returns to it instead of leaving the site.
+let landingModule = null, landingOff = false, consoleOn = false;
+const demoViewer = (u = state.user) => u?.role === "viewer" && u.username === "viewer";
+const landingHash = () => !location.hash || location.hash === "#live";
 function signInCard() {
   document.documentElement.classList.remove("wp-deciding");
   landingModule?.stop();
@@ -234,20 +239,68 @@ function signInCard() {
 }
 function showLanding() {
   $("#login-view").hidden = true;
-  if (landingOff) return signInCard();
+  if (landingOff || (!state.user && location.hash === "#signin")) return signInCard();
+  // Signed out, or the demo viewer back on the landing with the console put away.
+  const wanted = () => !state.user || !consoleOn;
   import("./landing.js").then(async (m) => {
     landingModule = m;
-    const on = !state.user && await m.start();
+    const on = wanted() && await m.start();
     document.documentElement.classList.remove("wp-deciding");
-    if (state.user) return m.stop();
-    if (!on) { landingOff = true; signInCard(); }
-  }).catch(() => { landingOff = true; if (!state.user) signInCard(); });
+    if (!wanted()) return m.stop();
+    if (!on) {
+      landingOff = true;
+      if (state.user) { history.replaceState(null, "", "#dashboard"); route(); } else signInCard();
+    }
+  }).catch(() => { landingOff = true; if (!state.user) signInCard(); else route(); });
 }
+// The demo viewer's session outlives the landing: Back, the brand link or "/" show the landing again
+// over a put-away console, and entering again resumes it without a new session.
+function viewerLanding() {
+  graphModule?.unmount();
+  Dash.unmount();
+  viewRevision++;
+  setMenu(false);
+  if (consoleOn) {
+    consoleOn = false;
+    Live.stop();
+    document.body.classList.remove("authed");
+    $("#rail").hidden = true; $("#strip").hidden = true; $("#who").hidden = true;
+    setTabbar(false);
+  }
+  delete document.body.dataset.view;
+  state.here = null; state.view = null;
+  $("#view").replaceChildren();
+  document.title = consoleTitle(false);
+  showLanding();
+}
+function showConsole() {
+  if (consoleOn) return;
+  consoleOn = true;
+  landingModule?.stop();
+  document.documentElement.classList.remove("wp-deciding");
+  document.body.classList.add("authed");
+  $("#rail").hidden = false; $("#strip").hidden = false; $("#who").hidden = false;
+  setTabbar(true);
+  refreshBanner();
+  Live.start();
+}
+function homeLinks() {
+  const href = demoViewer() && !landingOff ? "#live" : "#dashboard";
+  for (const a of document.querySelectorAll(".brand-home")) a.href = href;
+}
+// Entering from the landing adds a history entry, so Back from the first console view returns to it.
 window.WatchpostEnter = (data, hash) => {
-  if (hash) history.replaceState(null, "", `#${hash}`);
-  onLogin(data);
+  history.pushState(null, "", `#${hash || "dashboard"}`);
+  if (data) onLogin(data); else route();
 };
+window.WatchpostSession = () => Boolean(state.user);
 window.WatchpostSignIn = () => { landingOff = true; signInCard(); };
+// Signed out, the hash only picks between the landing and the sign-in card.
+function signedOutRoute() {
+  if (landingOff) return;
+  mfaStep(null);
+  if (location.hash === "#signin") signInCard(); else showLanding();
+}
 
 async function boot() {
   const strip = $("#strip");
@@ -267,8 +320,16 @@ async function boot() {
       if (data.mfa_required) mfaStep(data.mfa_token); else onLogin(data);
     } catch (e) { $("#login-error").textContent = e.message; }
   });
-  $("#landing-signin").addEventListener("click", () => { signInCard(); $("#login-form input").focus(); });
-  $("#landing-back").addEventListener("click", () => { mfaStep(null); $("#login-view").hidden = true; showLanding(); });
+  $("#landing-signin").addEventListener("click", () => {
+    history.pushState({ wp: "signin" }, "", "#signin");
+    signInCard();
+    $("#login-form input").focus();
+  });
+  $("#landing-back").addEventListener("click", () => {
+    if (history.state?.wp === "signin") return history.back();  // hashchange shows the landing
+    history.replaceState(null, "", location.pathname + location.search);
+    mfaStep(null); $("#login-view").hidden = true; showLanding();
+  });
   $("#logout").addEventListener("click", async () => { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); showLogin(); });
   document.querySelectorAll("#nav button").forEach((b) => b.addEventListener("click", () => {
     const menuOpen = $("#rail").classList.contains("menu-open");
@@ -286,6 +347,7 @@ async function boot() {
   });
   document.addEventListener("keydown", onShortcut);
   window.addEventListener("hashchange", () => {
+    if (!state.user) return signedOutRoute();
     const target = document.getElementById(location.hash.slice(1));
     if (target) target.scrollIntoView(); else route();
   });
@@ -332,20 +394,14 @@ function mfaStep(mfaToken) {
 function onLogin(data) {
   state.user = data.user; state.csrf = data.csrf_token;
   $("#login-view").hidden = true;
-  landingModule?.stop();
-  document.documentElement.classList.remove("wp-deciding");
-  document.body.classList.add("authed");
-  $("#rail").hidden = false; $("#strip").hidden = false; $("#who").hidden = false;
-  setTabbar(true);
   const { username, role } = data.user;
   const name = role === "viewer" && username === "viewer" ? "Viewer" : username;
   $("#who-name").textContent = `${name} · ${role === "viewer" ? "read-only" : role}`;
   $("#masked-pill")?.remove();
   if (data.masked) $("#who-name").after(el("span", { class: "pill tag", id: "masked-pill", title: "Masked view: usernames and internal IP addresses are shown as consistent pseudonyms (user-…, internal-…). Public IPs are not masked. Filters and pivots on a pseudonym still work." }, "Masked view"));
   document.querySelectorAll("#nav [data-role]").forEach((b) => { b.hidden = !can(b.dataset.role); });
-  route();
-  refreshBanner();
-  Live.start();
+  homeLinks();
+  route();  // shows the console, or the landing for the demo viewer on "/"
 }
 
 function go(view, id) { location.hash = id ? `${view}/${id}` : view; }
@@ -357,6 +413,8 @@ const CORE_VIEWS = ["dashboard", "graph", "incidents", "alerts"];
 const PAGE_TITLES = { graph: "Investigation graph", events: "Event search", overview: "Metrics overview",
   rules: "Detection rules", coverage: "ATT&CK coverage", health: "System health", account: "Account security", admin: "Administration" };
 let moreLabel = "More";
+// The More tab takes the open tool's name; a few are too long for a fifth of a phone.
+const TAB_SHORT = { rules: "Rules", noise: "Noise" };
 function setMenu(open) {
   const rail = $("#rail");
   const wasOpen = rail.classList.contains("menu-open");
@@ -423,7 +481,7 @@ function syncTabbar(view) {
   const inSheet = !core && $(`#nav button[data-view="${view}"]`);
   more.classList.toggle("active", !core);
   if (inSheet) more.setAttribute("aria-current", "page"); else more.removeAttribute("aria-current");
-  moreLabel = inSheet ? navLabel(view) : "More";
+  moreLabel = inSheet ? TAB_SHORT[view] || navLabel(view) : "More";
   if (!$("#rail").classList.contains("menu-open")) more.querySelector(".tab-label").textContent = moreLabel;
 }
 const navLabel = (view) => $(`#nav button[data-view="${view}"]`)?.textContent.trim() || "";
@@ -451,7 +509,12 @@ function viewerRedirect() {
 
 function route() {
   if (!state.user) return;
-  const [view, id, ...rest] = ((location.hash === "#main" ? "" : location.hash.slice(1)) || "dashboard").split("/");
+  let raw = location.hash === "#main" ? "" : location.hash.slice(1);
+  if (landingHash() && demoViewer() && !landingOff) return viewerLanding();
+  if (raw === "live" || raw === "signin") { history.replaceState(null, "", "#dashboard"); raw = "dashboard"; }
+  showConsole();
+  homeLinks();
+  const [view, id, ...rest] = (raw || "dashboard").split("/");
   viewRevision++;
   if (view !== "hunt" || id) state.focusSearch = false;  // / requests focus on the plain Hunt route
   const here = `#${[view, id, ...rest].filter((p) => p !== undefined).join("/")}`;

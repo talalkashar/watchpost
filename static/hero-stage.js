@@ -106,6 +106,9 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
     const project = projector();
     const pos = new Map(graph.nodes.map(n => [n, project(n)]));
     const full = mode === "graph";
+    // A phone's composite is small: the network around the globe gets brighter clouds and bigger nodes so it reads
+    // as part of the picture rather than a faint smudge behind the globe.
+    const boost = !full && phoneQuery.matches;
     const breathe = animating() ? now * .001 : 0;
     const unit = Math.min(width, height);
     ctx.globalCompositeOperation = "lighter";
@@ -113,8 +116,8 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
       let x = 0, y = 0;
       for (const n of g.members) { const p = pos.get(n); x += p.x; y += p.y; }
       g.cx = x / g.members.length; g.cy = y / g.members.length;
-      const size = Math.min(unit * (full ? .5 : .32), (full ? 34 : 22) * Math.sqrt(g.members.length) + 30);
-      ctx.globalAlpha = (dimmed(g) ? .12 : full ? .82 : .7) * (1 + .08 * Math.sin(breathe + g.seed));
+      const size = Math.min(unit * (full ? .5 : boost ? .44 : .32), (full ? 34 : boost ? 30 : 22) * Math.sqrt(g.members.length) + 30);
+      ctx.globalAlpha = (dimmed(g) ? .12 : full || boost ? .9 : .7) * (1 + .08 * Math.sin(breathe + g.seed));
       ctx.drawImage(tile(g), g.cx - size / 2, g.cy - size / 2, size, size);
     }
     ctx.globalCompositeOperation = "source-over";
@@ -123,15 +126,15 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
       // Around the globe only a cluster's own links are drawn; links between clusters would cross the globe.
       if (!full && e.a.group !== e.b.group) continue;
       const a = pos.get(e.a), b = pos.get(e.b), g = e.a.group;
-      ctx.globalAlpha = dimmed(g) ? .04 : e.type === "membership" ? .32 : .14;
+      ctx.globalAlpha = dimmed(g) ? .04 : e.type === "membership" ? (boost ? .6 : .32) : boost ? .3 : .14;
       ctx.strokeStyle = e.type === "membership" ? `hsl(${g.hue} 80% 80%)` : "#dfe7ff";
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
     for (const n of graph.nodes) {
       const p = pos.get(n), g = n.group, dim = dimmed(g);
-      const r = n.type === "incident" ? 3.4 : n.type === "alert" ? 2.3 : 1.6;
+      const r = (n.type === "incident" ? 3.4 : n.type === "alert" ? 2.3 : 1.6) * (boost ? 1.5 : 1);
       const glow = .5 + .5 * Math.sin(breathe * 1.6 + n.id);
-      ctx.globalAlpha = (dim ? .05 : .22) * (animating() ? .7 + .3 * glow : 1);
+      ctx.globalAlpha = (dim ? .05 : boost ? .4 : .22) * (animating() ? .7 + .3 * glow : 1);
       ctx.fillStyle = `hsl(${g.hue} 95% 70%)`;
       ctx.beginPath(); ctx.arc(p.x, p.y, r * 3.2, 0, 2 * Math.PI); ctx.fill();
       ctx.globalAlpha = dim ? .25 : 1;

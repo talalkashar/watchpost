@@ -8,6 +8,8 @@
 // What it asserts per view: no horizontal page scroll, every visible input/select/textarea/button and
 // link has an accessible name (a small in-page audit, not axe), landmarks and aria-current are present,
 // tap targets are at least 44px tall on phones, and no JS errors. It is not a screen-reader audit.
+// A second server on SIEM_PORT+1 runs with SIEM_PUBLIC_DEMO=1 to cover the signed-out landing, the demo
+// entry, Back between the landing, the sign-in card and the console, and the phone tab bar's clearance.
 "use strict";
 const { chromium } = require("playwright-core");
 const { spawn } = require("child_process");
@@ -25,9 +27,9 @@ const ok = (msg) => console.log(`  ok   ${msg}`);
 const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function startServer() {
+function startServer(port = PORT, extra = {}) {
   const dir = fs.mkdtempSync(path.join("/tmp", "watchpost-ui-"));
-  const env = { ...process.env, SIEM_PORT: PORT, SIEM_HOST: "127.0.0.1", SIEM_DB: path.join(dir, "ui.db"),
+  const env = { ...process.env, ...extra, SIEM_PORT: String(port), SIEM_HOST: "127.0.0.1", SIEM_DB: path.join(dir, "ui.db"),
     SIEM_ADMIN_PASSWORD: ADMIN_PW, SIEM_ANALYST_PASSWORD: "ui-check-analyst-pass-1", SIEM_VIEWER_PASSWORD: VIEWER_PW,
     SIEM_RATE_LIMIT: "0" };
   const proc = spawn("python3", ["main.py"], { cwd: path.join(__dirname, ".."), env, stdio: ["ignore", "ignore", "pipe"] });
@@ -36,9 +38,9 @@ function startServer() {
   return { proc, dir, stderr: () => stderr };
 }
 
-async function waitReady() {
+async function waitReady(base = BASE) {
   for (let i = 0; i < 100; i += 1) {
-    try { const r = await fetch(`${BASE}api/health`); if (r.status === 200 || r.status === 503) return; } catch { /* not up yet */ }
+    try { const r = await fetch(`${base}api/health`); if (r.status === 200 || r.status === 503) return; } catch { /* not up yet */ }
     await sleep(100);
   }
   throw new Error("server did not start");
@@ -359,12 +361,13 @@ async function main() {
       console.log(`\n== ${width}px, admin ==`);
       const { ctx, page, errors } = await login(browser, "admin", ADMIN_PW, width);
       if (width <= 400) {
-        check(await page.isHidden("#nav"), `${width}px nav folded behind the Menu button`);
-        await page.click("#nav-toggle");
-        check(await page.isVisible("#nav") && (await page.getAttribute("#nav-toggle", "aria-expanded")) === "true", "Menu opens the nav (aria-expanded=true)");
-        await page.click("#nav button[data-view=alerts]");
+        check(await page.isHidden("#nav"), `${width}px nav folded behind the tab bar's More button`);
+        await page.click("#tab-more");
+        check(await page.isVisible("#nav") && (await page.getAttribute("#tab-more", "aria-expanded")) === "true", "More opens the nav sheet (aria-expanded=true)");
+        check(await page.isHidden("#nav button[data-view=alerts]") && await page.isHidden("#kbd-help"), "the sheet leaves out the tab bar's views and the shortcuts button");
+        await page.click("#nav button[data-view=events]");
         await page.waitForTimeout(500);
-        check(await page.isHidden("#nav") && page.url().endsWith("#alerts"), "choosing a view closes the menu");
+        check(await page.isHidden("#nav") && page.url().endsWith("#events"), "choosing a view closes the sheet");
       }
       await checkGraphIncident(page, width, incidentId);
       if (width === 1440) await checkGraphIncident(page, width, incidentId, await ctx.newCDPSession(page));
@@ -433,8 +436,9 @@ async function main() {
       ];
       for (const [label, view, trigger] of dialogs) {
         await show(page, view);
-        if (width <= 400 && trigger === "#kbd-help") { await page.click("#nav-toggle"); }
-        await page.locator(trigger).first().click();
+        // Phones have no shortcuts button (no keyboard); the ? key still opens the help.
+        if (width <= 400 && trigger === "#kbd-help") await page.keyboard.press("?");
+        else await page.locator(trigger).first().click();
         await page.waitForSelector("#modal[open]");
         const box = await page.evaluate(() => { const r = document.querySelector("#modal").getBoundingClientRect(); return { l: r.left, r: r.right, w: innerWidth, label: document.querySelector("#modal").getAttribute("aria-labelledby") }; });
         check(box.l >= 0 && box.r <= box.w, `${width}px ${label} fits the screen (${Math.round(box.l)}..${Math.round(box.r)} of ${box.w})`);
@@ -641,6 +645,7 @@ async function main() {
       check(!errors.length, `viewer: no JS errors${errors.length ? `: ${errors.join(" | ")}` : ""}`);
       await ctx.close();
     }
+    await checkPublicDemo(browser);
   } finally {
     await browser.close();
     server.proc.kill("SIGTERM");  // our own server only, by PID
@@ -648,6 +653,65 @@ async function main() {
   }
   console.log(`\n${failures.length ? `UI CHECK FAILED (${failures.length})` : "UI CHECK OK"}`);
   process.exit(failures.length ? 1 : 0);
+}
+
+// The signed-out landing (SIEM_PUBLIC_DEMO=1) on its own server: landing, sign-in card, demo entry, history.
+async function checkPublicDemo(browser) {
+  const port = Number(PORT) + 1;
+  const base = `http://127.0.0.1:${port}/`;
+  const demo = startServer(port, { SIEM_PUBLIC_DEMO: "1" });
+  try {
+    await waitReady(base);
+    for (const width of [320, 390, 1440]) {
+      console.log(`\n== ${width}px, public demo landing ==`);
+      const height = width === 320 ? 568 : width === 390 ? 844 : 900;
+      const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: width < 761 });
+      const page = await ctx.newPage();
+      const errors = [];
+      let demoPosts = 0;
+      page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+      page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/api/auth/demo")) demoPosts += 1; });
+      await page.goto(base);
+      await page.waitForSelector("#landing:not([hidden])");
+      await page.waitForTimeout(800);
+      await auditView(page, "landing", width);
+      const cta = await page.evaluate(() => document.querySelector("#landing-enter").getBoundingClientRect().bottom);
+      check(cta <= height, `${width}px landing CTA above the fold (${Math.round(cta)} of ${height})`);
+      check((await page.textContent("#stage-key")).startsWith("Globe"), `${width}px the stage says what it shows`);
+
+      await page.click("#landing-signin");
+      await page.waitForSelector("#login-view:not([hidden])");
+      check(page.url().endsWith("#signin") && await page.isHidden("#landing"), `${width}px Sign in opens the card as its own history entry`);
+      await page.goBack();
+      await page.waitForSelector("#landing:not([hidden])");
+      check(await page.isHidden("#login-view"), `${width}px Back from the sign-in card returns to the landing`);
+
+      await page.click("#landing-enter");
+      await page.waitForSelector("body.authed");
+      await page.waitForTimeout(800);
+      check(page.url().endsWith("#dashboard") && (await page.textContent("#who-name")).includes("read-only"), `${width}px Enter opens the read-only console`);
+      if (width <= 400) {
+        const pad = await page.evaluate(() => ({ pad: parseFloat(getComputedStyle(document.querySelector("#main")).paddingBottom),
+          bar: document.querySelector("#tabbar").getBoundingClientRect().height }));
+        check(pad.pad >= pad.bar, `${width}px main clears the tab bar (padding ${pad.pad} >= ${pad.bar})`);
+        check(await page.isVisible("#strip .strip-home"), `${width}px the status strip carries the Watchpost logo`);
+      }
+      await page.goBack();
+      await page.waitForSelector("#landing:not([hidden])");
+      check(!(await page.evaluate(() => document.body.classList.contains("authed"))), `${width}px Back from the console returns to the landing`);
+      await page.click("#landing-enter");
+      await page.waitForSelector("body.authed");
+      check(demoPosts === 1, `${width}px entering again resumes the demo session (${demoPosts} demo sign-in)`);
+      await page.click(width <= 400 ? "#strip .strip-home" : "#rail .brand-home");
+      await page.waitForSelector("#landing:not([hidden])");
+      ok(`${width}px the logo links the demo viewer back to the landing`);
+      check(!errors.length, `${width}px no JS errors on the landing${errors.length ? `: ${errors.join(" | ")}` : ""}`);
+      await ctx.close();
+    }
+  } finally {
+    demo.proc.kill("SIGTERM");
+    fs.rmSync(demo.dir, { recursive: true, force: true });
+  }
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

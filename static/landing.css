@@ -17,12 +17,18 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 @media (max-width: 360px) { .landing-bar-end .landing-gh { display: none; } }  /* the proof line carries the GitHub link */
 
 .landing-hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
-  grid-template-areas: "kicker" "title" "stage" "kpis" "cta" "proof"; }
+  grid-template-areas: "kicker" "title" "stage" "key" "kpis" "cta" "proof"; }
 .landing-kicker { grid-area: kicker; margin: 0; }
 .landing-kicker .live { font-size: 12px; padding: 4px 10px; }
 .landing-quiet .landing-kicker .live i { animation: none; background: var(--muted); }
 .landing h1 { grid-area: title; margin: 0; font: 650 clamp(28px, 8.4vw, 36px)/1.08 var(--sans); letter-spacing: -.04em; color: var(--ink); text-wrap: balance; }
 .landing-lede { grid-area: lede; display: none; margin: 0; color: var(--ink-2); font-size: 16px; line-height: 1.5; max-width: 34em; }
+/* A tall phone has room under the fold line for the one sentence that says what this is. */
+@media (max-width: 760px) and (min-height: 780px) {
+  .landing-hero { grid-template-areas: "kicker" "title" "lede" "stage" "key" "kpis" "cta" "proof"; }
+  .landing-lede { display: block; font-size: 14px; line-height: 1.4; }
+  .landing .stage { height: clamp(200px, calc(100svh - 530px), 340px); }
+}
 
 /* ---------- the stage ---------- */
 .stage { grid-area: stage; position: relative; overflow: hidden; isolation: isolate;
@@ -65,6 +71,8 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 .stage-camera button:last-child { font-size: 12px; }
 .stage-switch button + button, .stage-camera button + button { border-left: 1px solid var(--line-3); }
 .stage-switch button[aria-pressed="true"] { background: var(--ink-2); color: var(--bg); }
+/* One muted line that says what the stage is showing; it changes with Globe / Graph. */
+.stage-key { grid-area: key; margin: -4px 0 0; color: var(--muted); font: 500 12px/1.4 var(--mono); }
 .stage-3d { position: absolute; z-index: 4; top: 8px; right: 8px; min-height: 44px; min-width: 44px; font: 600 12px var(--mono); }
 
 /* ---------- numbers and the way in ---------- */
@@ -73,7 +81,9 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
   min-height: 60px; padding: 6px 8px; border: 1px solid var(--glass-border); border-radius: 12px;
   background: var(--glass); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
   color: var(--ink); text-align: left; }
-.landing-kpis button[aria-pressed="true"] { border-color: var(--ink-2); background: rgb(255 255 255 / .1); }
+.landing-kpis button[aria-pressed="true"] { border-color: var(--ink); background: rgb(255 255 255 / .12);
+  outline: 2px solid var(--ink-2); outline-offset: 1px; }
+.landing-kpis .t-crit[aria-pressed="true"] { outline-color: var(--crit); border-color: var(--crit); }
 .landing-kpis .tv { font: 650 20px/1.1 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .landing-kpis .t-crit .tv { color: var(--crit); }
 .landing-kpis .tl { font-size: 12px; line-height: 1.2; color: var(--muted); }
@@ -112,7 +122,7 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
   .landing-hero { gap: 14px; }
   .landing h1 { font-size: clamp(36px, 5vw, 48px); }
   .landing-lede { display: block; }
-  .landing-hero { grid-template-areas: "kicker" "title" "lede" "stage" "kpis" "cta" "proof"; }
+  .landing-hero { grid-template-areas: "kicker" "title" "lede" "stage" "key" "kpis" "cta" "proof"; }
   .stage { height: clamp(360px, calc(100svh - 520px), 620px); }
   .stage-switch button, .stage-camera button, .stage-3d { min-height: 36px; min-width: 36px; }
   .landing-enter { flex: 0 1 auto; }
@@ -123,8 +133,8 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 /* Desktop: words and numbers on the left (40%), the stage on the right at full height. */
 @media (min-width: 1024px) {
   .landing-hero { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: clamp(24px, 4vw, 72px); row-gap: 16px;
-    grid-template-rows: 1fr auto auto auto auto auto 1fr;
-    grid-template-areas: ". stage" "kicker stage" "title stage" "lede stage" "kpis stage" "cta stage" "proof stage";
+    grid-template-rows: 1fr auto auto auto auto auto auto 1fr;
+    grid-template-areas: ". stage" "kicker stage" "title stage" "lede stage" "key stage" "kpis stage" "cta stage" "proof stage";
     min-height: calc(100svh - 56px - 24px); align-items: start; }
   .landing-hero > :not(.stage) { max-width: 560px; }
   .landing h1 { font-size: clamp(44px, 4vw, 64px); }
@@ -134,6 +144,20 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
   .landing-kpis .tl { font-size: 13px; }
   .stage { align-self: center; justify-self: center; width: 100%; max-width: 1100px;
     height: min(calc(100svh - 104px), 1100px); min-height: 440px; }
+}
+/* Ultra-wide: the hero scales up instead of sitting small in the middle of the screen. */
+@media (min-width: 2560px) {
+  .landing { width: min(2200px, 100%); }
+  .landing h1 { font-size: clamp(64px, 2.6vw, 88px); }
+  .landing-hero > :not(.stage) { max-width: 760px; }
+  .landing-lede { font-size: 20px; }
+  .landing-kpis .tv { font-size: 36px; }
+  .landing-kpis .tl, .landing-proof, .stage-key { font-size: 15px; }
+  .stage { max-width: 1400px; height: min(calc(100svh - 104px), 1300px); }
+}
+/* Touch laptops and tablets get 44px stage controls even where the mouse layout uses 36px. */
+@media (pointer: coarse) {
+  .stage-switch button, .stage-camera button, .stage-3d { min-height: 44px; min-width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .stage-flat, .stage-globe { transition: none; }
