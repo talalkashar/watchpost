@@ -397,6 +397,39 @@ async function main() {
         check(await page.locator("#strip .synthetic, #view .synthetic, #view .syn").count() === 0,
           `${width}px #${v} has no repeated origin badges`);
         if (v === "alerts") {
+          const toggle = page.locator(".alert-filter-toggle");
+          const form = page.locator("#alert-filter-form");
+          const row = page.locator(".alert-results tr.clickable").first();
+          const rule = row.locator("td").nth(2);
+          if (width <= 760) {
+            check(await toggle.isVisible() && !await form.isVisible() && await toggle.getAttribute("aria-expanded") === "false",
+              `${width}px queue filters start collapsed`);
+            check(!await rule.isVisible() && await page.evaluate(() => {
+              const wrap = document.querySelector(".alert-results");
+              const badge = wrap?.querySelector("td .pill")?.getBoundingClientRect();
+              const bounds = wrap?.querySelector(".alert-title")?.getBoundingClientRect();
+              return wrap && badge && bounds && bounds.left >= badge.right && bounds.top < badge.bottom && wrap.scrollWidth === wrap.clientWidth;
+            }), `${width}px the badge sits beside the title and the queue fits without scrolling sideways`);
+            const title = await row.locator(".alert-title").textContent();
+            const ruleId = await rule.textContent();
+            await row.click();
+            await page.getByRole("heading", { name: title, exact: true }).waitFor();
+            check((await page.locator(".card p").filter({ hasText: /^Rule:/ }).innerText()).includes(ruleId),
+              `${width}px detail shows the queue's full title and rule ID`);
+            await page.keyboard.press("Escape");
+            await toggle.click();
+            check(await form.isVisible() && await toggle.getAttribute("aria-expanded") === "true", `${width}px one tap opens filters`);
+            await form.locator("[name=severity]").selectOption("high");
+            await form.locator("[type=submit]").click();
+            await toggle.filter({ hasText: "Showing open high" }).waitFor();
+            await toggle.click();
+            await form.locator("#alert-filter-reset").click();
+            await toggle.filter({ hasText: "Showing all alerts" }).waitFor();
+            check(!await form.isVisible(), `${width}px apply and reset update the collapsed filter summary`);
+          } else {
+            check(!await toggle.isVisible() && await form.isVisible() && await rule.isVisible(),
+              `${width}px desktop retains its filter form and rule column`);
+          }
           const related = page.locator(".active-incidents");
           await related.locator("summary").click();
           check(await related.locator("tbody tr[data-id]").first().isVisible(), `${width}px active incidents expand`);

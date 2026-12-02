@@ -694,11 +694,18 @@ function alertQueueCanReset(params) {
 
 async function alerts() {
   const params = alertQueueParams(alertQueueSaved());
-  const filterNote = el("p", { id: "alert-filter", class: "muted" }, alertQueueLabel(params));
+  const label = alertQueueLabel(params);
+  const filterToggle = el("button", { type: "button", class: "ghost alert-filter-toggle",
+    "aria-expanded": "false", "aria-controls": "alert-filter-form" },
+    "Filters", el("span", { class: "muted" }, label));
+  filterToggle.addEventListener("click", () => {
+    filterToggle.setAttribute("aria-expanded", String(filterToggle.getAttribute("aria-expanded") !== "true"));
+  });
+  const filterNote = el("p", { id: "alert-filter", class: "muted" }, label);
   if (alertQueueCanReset(params)) {
     filterNote.append(el("button", { type: "button", id: "alert-filter-reset", class: "ghost" }, "Reset"));
   }
-  const form = el("form", { class: "row card" },
+  const form = el("form", { id: "alert-filter-form", class: "row card" },
     filterNote,
     el("label", {}, "Status", el("select", { name: "status" },
       [["open,investigating", "Active"], ["open", "Open"], ["investigating", "Investigating"], ["resolved", "Resolved"], ["", "All"]]
@@ -720,7 +727,7 @@ async function alerts() {
   });
   const result = await readView("alerts", () => Promise.all([api(`/api/alerts?${params}`), api("/api/incidents?status=open,investigating")]).catch((e) => e));
   if (!result) return;
-  if (result instanceof Error) return render(el("h1", {}, "Alerts"), form, el("p", { class: "error", role: "alert" }, result.message));
+  if (result instanceof Error) return render(el("h1", {}, "Alerts"), filterToggle, form, el("p", { class: "error", role: "alert" }, result.message));
   const [list, incidents] = result;
   render(el("h1", {}, "Alerts"),
     el("details", { class: "card active-incidents" }, el("summary", {}, `Active incidents (${incidents.length})`),
@@ -730,13 +737,13 @@ async function alerts() {
           i.stages.length ? el("span", { class: "stages" }, i.stages.map((t) => pill(t, "stage"))) : "—",
           { num: i.alert_count }, status(i.status), stamp(i.last_seen)] })),
         (r) => go("incidents", r.id), null, "No active incidents.")),
-    form, el("div", { class: "card", "data-kbd-list": "alerts" }, table(
+    filterToggle, form, el("div", { class: "card", "data-kbd-list": "alerts" }, table(
     ["Severity", "Alert", "Rule", "Status", "Events", "Last seen"],
-    list.map((a) => ({ id: a.id, cells: [sev(a.severity), a.title, el("code", {}, a.rule_id),
+    list.map((a) => ({ id: a.id, cells: [sev(a.severity), el("span", { class: "alert-title", title: a.title }, a.title), el("code", {}, a.rule_id),
       el("span", { class: "cell-stack" }, status(a.status),
         a.disposition ? el("span", { class: "disp" }, a.disposition.replace("_", " ")) : null, slaBadge(a.sla_breach)),
       { num: a.event_count }, stamp(a.last_seen)] })),
-    (r) => go("alerts", r.id), null,
+    (r) => go("alerts", r.id), "alert-results",
     alertQueueCanReset(params) ? "No alerts match these filters." : "No alerts have been recorded.")));
   restoreSelection(`[data-kbd-list] tr[data-id="${state.restore}"]`);
 }
@@ -777,7 +784,9 @@ async function alertDetail(id) {
           el("div", { class: "row alert-head" }, alertHeaderSevs(a), status(a.status)),
           el("h1", { style: { marginTop: "8px" } }, a.title),
           el("div", { class: "explain" }, el("strong", {}, "Why this fired: "), a.explanation),
-          el("p", { class: "muted" }, `Rule: ${a.rule?.name ?? a.rule_id} (v${a.rule_version}). ${a.rule?.description ?? ""}`),
+          el("p", { class: "muted" }, `Rule: ${a.rule?.name ?? a.rule_id} (v${a.rule_version}). `,
+            a.rule?.name && a.rule.name !== a.rule_id ? el("code", { class: "alert-rule-id" }, a.rule_id) : null,
+            a.rule?.description ?? ""),
           el("p", {}, el("strong", {}, "MITRE ATT&CK: "), techniques(a.rule?.techniques)),
           el("p", {}, el("strong", {}, "Assets: "), assetChips(a.assets),
             a.base_severity && a.base_severity !== a.severity ? el("span", { class: "muted" }, ` Rule severity ${a.base_severity}; ${a.severity_note}.`) : null),
