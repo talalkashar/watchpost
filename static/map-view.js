@@ -48,7 +48,7 @@ class AttackMapView {
     this.legend.open = !narrow.matches;
     on(narrow, "change", () => { this.legend.open = !narrow.matches; });
     const metric = (label, id) => el("div", {}, el("dt", {}, label), el("dd", { id }, "—"));
-    this.combinedStage = el("div", { class: "stage" },
+    this.combinedStage = el("div", { class: "investigation-stage" },
       el("canvas", { class: "stage-halo", "aria-hidden": "true" }),
       el("div", { class: "stage-flat" }),
       el("div", { class: "stage-globe" }, el("span", { class: "orbit-bearing", "aria-hidden": "true" })),

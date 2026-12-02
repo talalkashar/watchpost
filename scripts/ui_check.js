@@ -260,7 +260,7 @@ function matrixGeometry(box) {
 }
 
 async function main() {
-  const server = startServer();
+  const server = startServer(PORT, { SIEM_PUBLIC_DEMO: "0" });
   console.log(`server pid ${server.proc.pid}, db ${server.dir}`);
   const browser = await chromium.launch({ executablePath: process.env.CHROME });
   try {
@@ -288,6 +288,21 @@ async function main() {
         `${width}px sign-in includes the data disclosure`);
       await ctx.close();
     }
+
+    const privateViewer = await login(browser, "viewer", VIEWER_PW, 390);
+    try {
+      const { page } = privateViewer;
+      await page.reload();
+      await page.locator("body.authed #tab-more").click();
+      let entries = 0;
+      page.on("request", r => { if (r.method() === "POST" && r.url().endsWith("/api/auth/demo")) entries++; });
+      const availability = page.waitForResponse(r => r.request().method() === "GET" && r.url().endsWith("/api/auth/demo"));
+      await page.locator("#logout").click();
+      await page.locator("#login-form").waitFor();
+      check((await (await availability).json()).available === false && await page.locator("#landing-back").isHidden()
+        && new URL(page.url()).hash === "#signin" && entries === 0,
+        "private password sign-out after reload shows only password entry and creates no demo session");
+    } finally { await privateViewer.ctx.close(); }
 
     // Demo data, loaded through the Admin view like a person would.
     const admin = await login(browser, "admin", ADMIN_PW, 1440);
@@ -700,7 +715,7 @@ async function checkPublicDemo(browser) {
       check(demoPosts === 1, `${width}px one password-free demo session is opened (${demoPosts})`);
 
       const combined = page.locator(".combined-view");
-      await combined.locator('.stage[data-render="globe"] canvas.orbit-surface').waitFor();
+      await combined.locator('.investigation-stage[data-render="globe"] canvas.orbit-surface').waitFor();
       await page.waitForFunction(() => {
         const canvas = document.querySelector(".stage-halo");
         if (!canvas?.width || !canvas.height) return false;
@@ -711,6 +726,24 @@ async function checkPublicDemo(browser) {
         `${width}px populated dashboard draws graph nodes with the globe and exposes the full graph`);
       if (process.env.UI_SCREENSHOTS) {
         await page.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `dashboard-${width}.png`) });
+      }
+      const expectedSurface = { 390: [372, 332], 1280: [598, 456], 2560: [1327, 646] }[width];
+      if (expectedSurface) {
+        const surface = await combined.locator(".investigation-stage").boundingBox();
+        const canvas = await combined.locator(".stage-halo").boundingBox();
+        // Allow font and scrollbar differences while catching collapsed or viewport-sized maps.
+        check(surface && canvas && Math.abs(surface.width - expectedSurface[0]) <= expectedSurface[0] * .1
+          && Math.abs(surface.height - expectedSurface[1]) <= expectedSurface[1] * .1
+          && Math.abs(surface.width - canvas.width) < 2 && Math.abs(surface.height - canvas.height) < 2,
+          `${width}px map canvas fills its ${Math.round(surface.width)} × ${Math.round(surface.height)} surface`);
+        await show(page, "alerts");
+        await page.locator(".active-incidents summary").click();
+        const chips = page.locator(".active-incidents .pill.stage");
+        await chips.first().waitFor();
+        const sizes = await chips.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
+        check(sizes.every(size => size >= 20 && size <= 22),
+          `${width}px all ${sizes.length} populated kill-chain badges retain their 21px line height`);
+        await show(page, "dashboard");
       }
       const snapshot = await (await page.request.get(base + "api/dashboard/investigation")).json();
       const incidents = snapshot.graph.nodes.filter(node => node.type === "incident");

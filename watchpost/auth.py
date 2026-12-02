@@ -300,6 +300,11 @@ def _demo_viewer(user):
             and not user["disabled"] and not user["totp_secret"])
 
 
+def demo_viewer(conn):
+    user = conn.execute("SELECT * FROM users WHERE username = 'viewer'").fetchone()
+    return user if _demo_viewer(user) else None
+
+
 def demo_session(conn, ttl_seconds):
     """A password-free session for the public read-only `viewer` account (SIEM_PUBLIC_DEMO=1).
 
@@ -308,8 +313,8 @@ def demo_session(conn, ttl_seconds):
     touched, so strangers mistyping the published viewer password cannot lock this door.
     """
     with transaction(conn):
-        user = conn.execute("SELECT * FROM users WHERE username = 'viewer'").fetchone()
-        if not _demo_viewer(user):
+        user = demo_viewer(conn)
+        if user is None:
             raise AuthError("not found", 404)
         return _start_session(conn, user, min(ttl_seconds, DEMO_SESSION_MAX_SECONDS), {"via": "public_demo"},
                               public_demo=True)

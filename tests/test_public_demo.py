@@ -18,6 +18,7 @@ class PublicDemoOffTests(ServerTestCase):
     def test_both_routes_are_404_by_default(self):
         self.assertFalse(self.config.public_demo)
         anon = Client(self.base)
+        self.assertEqual(anon.get("/api/auth/demo")[:2], (200, {"available": False}))
         self.assertEqual(anon.get("/api/public/pulse")[0], 404)
         self.assertEqual(anon.post("/api/auth/demo")[0], 404)
         self.assertEqual(anon.get("/api/dashboard")[0], 401)
@@ -34,6 +35,7 @@ class PublicDemoNoViewerTests(ServerTestCase):
             conn.execute("DELETE FROM users WHERE username = 'viewer'")
 
     def test_demo_without_viewer_is_404(self):
+        self.assertEqual(Client(self.base).get("/api/auth/demo")[:2], (200, {"available": False}))
         self.assertEqual(Client(self.base).post("/api/auth/demo")[0], 404)
 
 
@@ -47,6 +49,9 @@ class PublicDemoTests(ServerTestCase):
 
     def test_demo_session_is_read_only_viewer(self):
         anon = Client(self.base)
+        status, availability, headers = anon.get("/api/auth/demo")
+        self.assertEqual((status, availability), (200, {"available": True}))
+        self.assertNotIn("Set-Cookie", headers)
         status, data, headers = anon.post("/api/auth/demo")
         self.assertEqual(status, 200, data)
         self.assertEqual(data["user"], {"username": "viewer", "role": "viewer"})

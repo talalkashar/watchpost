@@ -230,11 +230,18 @@ function showLogin() {
 // answers 404 and we show the ordinary sign-in card instead; that answer is remembered in landingOff.
 // "#signin" is the sign-in card's own history entry, so Back returns to the live console.
 let landingOff = false, consoleOn = false, demoEntry = null;
-function signInCard() {
+async function signInCard() {
   document.documentElement.classList.remove("wp-deciding");
-  $("#landing-back").hidden = landingOff;
+  const back = $("#landing-back");
+  back.hidden = true;
   $("#login-view").hidden = false;
   Motion.intro($("#login-view"));
+  if (landingOff) return;
+  // A direct #signin visit or a password-session reload has never tried demo entry.
+  try {
+    const res = await fetch("/api/auth/demo", { credentials: "same-origin" });
+    back.hidden = !(res.ok && (await res.json()).available === true);
+  } catch { /* The password form also works when availability cannot be checked. */ }
 }
 // The signed-out front door. A demo viewer already holding a session just gets the console; a fresh
 // visitor is signed in as the read-only viewer and dropped on the dashboard. "#signin" keeps the card.
@@ -248,6 +255,9 @@ function showLanding() {
     }
     return route();
   }
+  enterDemo();
+}
+function enterDemo() {
   if (!demoEntry) demoEntry = autoEnterDemo().finally(() => { demoEntry = null; });
 }
 async function autoEnterDemo() {
@@ -307,8 +317,7 @@ async function boot() {
   $("#landing-back").addEventListener("click", () => {
     mfaStep(null);
     $("#login-view").hidden = true;
-    history.replaceState(null, "", "#dashboard");
-    showLanding();  // back into the live read-only console
+    enterDemo();
   });
   $("#logout").addEventListener("click", async () => {
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});

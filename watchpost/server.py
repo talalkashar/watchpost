@@ -200,6 +200,11 @@ def login_mfa(req):
     return _masked_flag(req.conn, user, {"user": user, "csrf_token": csrf})
 
 
+@route("GET", "/api/auth/demo", role="public")
+def demo_availability(req):
+    return {"available": req.app.config.public_demo and auth.demo_viewer(req.conn) is not None}
+
+
 @route("POST", "/api/auth/demo", role="public", csrf=False)
 def login_demo(req):
     """Enter the public live demo as the read-only viewer, without a password. Off unless SIEM_PUBLIC_DEMO=1."""

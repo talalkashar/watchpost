@@ -2,7 +2,7 @@
    Self-hosted installs never show it; the sign-in card below is unchanged. */
 body.landing-on main { display: block; max-width: none; min-height: 100svh; margin: 0; padding: 0; }
 .landing { width: min(1680px, 100%); margin: 0 auto; padding: 0 16px 24px; }
-.landing[hidden], .landing .stage[hidden], .landing-kpis[hidden] { display: none; }
+.landing[hidden], .landing .investigation-stage[hidden], .landing-kpis[hidden] { display: none; }
 .wp-deciding #login-view { visibility: hidden; }
 .landing :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
@@ -27,11 +27,11 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 @media (max-width: 760px) and (min-height: 780px) {
   .landing-hero { grid-template-areas: "kicker" "title" "lede" "stage" "key" "kpis" "cta" "proof"; }
   .landing-lede { display: block; font-size: 14px; line-height: 1.4; }
-  .landing .stage { height: clamp(200px, calc(100svh - 530px), 340px); }
+  .landing .investigation-stage { height: clamp(200px, calc(100svh - 530px), 340px); }
 }
 
 /* ---------- the stage ---------- */
-.stage { grid-area: stage; position: relative; overflow: hidden; isolation: isolate;
+.investigation-stage { grid-area: stage; position: relative; overflow: hidden; isolation: isolate;
   height: clamp(200px, calc(100svh - 470px), 360px);
   border: 1px solid var(--glass-border); border-radius: var(--radius);
   background: radial-gradient(circle at 50% 50%, rgb(70 110 170 / .22) 0 15%, rgb(30 50 90 / .12) 24%, transparent 46%), var(--space); }
@@ -41,17 +41,17 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 .stage-flat .mk { cursor: pointer; }
 .stage-flat .worldmap .ml { font-size: 12px; }
 .stage-globe { z-index: 1; opacity: 0; transition: opacity 300ms ease-out; }
-.stage[data-render="globe"] .stage-globe { opacity: 1; }
-.stage[data-render="globe"] .stage-flat { opacity: 0; pointer-events: none; }
+.investigation-stage[data-render="globe"] .stage-globe { opacity: 1; }
+.investigation-stage[data-render="globe"] .stage-flat { opacity: 0; pointer-events: none; }
 .stage-globe :is(.orbit-surface, .orbit-beams, .orbit-scan, .orbit-sky, .orbit-limb) { display: block; }
 .stage-globe .orbit-sky { opacity: .08; }
 .stage-globe .orbit-bearing { display: none; }
-.stage[data-render="flat"] .stage-globe { pointer-events: none; }
-.stage[data-mode="graph"] .stage-halo { z-index: 2; pointer-events: none; }
-.stage[data-mode="graph"][data-render="flat"] .stage-flat { opacity: .14; }
-.stage[data-mode="graph"] .stage-globe { inset: 10px 10px auto auto; width: 88px; height: 88px; z-index: 3;
+.investigation-stage[data-render="flat"] .stage-globe { pointer-events: none; }
+.investigation-stage[data-mode="graph"] .stage-halo { z-index: 2; pointer-events: none; }
+.investigation-stage[data-mode="graph"][data-render="flat"] .stage-flat { opacity: .14; }
+.investigation-stage[data-mode="graph"] .stage-globe { inset: 10px 10px auto auto; width: 88px; height: 88px; z-index: 3;
   border-radius: 50%; pointer-events: none; }
-.stage[data-mode="graph"] .stage-globe :is(.orbit-sky, .orbit-scan, .orbit-bearing, .orbit-wheel-hint) { display: none; }
+.investigation-stage[data-mode="graph"] .stage-globe :is(.orbit-sky, .orbit-scan, .orbit-bearing, .orbit-wheel-hint) { display: none; }
 .stage-caption { position: absolute; z-index: 4; left: 10px; top: 10px; right: 10px; margin: 0; pointer-events: none;
   font: 500 12px/1.35 var(--mono); color: var(--ink-2); }
 .stage-caption:empty { display: none; }
@@ -60,7 +60,7 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 }
 .stage-caption span { display: inline; padding: 3px 7px; border-radius: 6px; background: rgb(5 8 12 / .72);
   -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.stage[data-mode="graph"] .stage-caption { right: 108px; }
+.investigation-stage[data-mode="graph"] .stage-caption { right: 108px; }
 .stage-switch, .stage-camera { position: absolute; z-index: 4; bottom: 8px; display: flex; overflow: hidden;
   border: 1px solid var(--line-3); border-radius: 10px; background: rgb(8 8 9 / .7); }
 .stage-switch { left: 8px; }
@@ -123,7 +123,7 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
   .landing h1 { font-size: clamp(36px, 5vw, 48px); }
   .landing-lede { display: block; }
   .landing-hero { grid-template-areas: "kicker" "title" "lede" "stage" "key" "kpis" "cta" "proof"; }
-  .stage { height: clamp(360px, calc(100svh - 520px), 620px); }
+  .investigation-stage { height: clamp(360px, calc(100svh - 520px), 620px); }
   .stage-switch button, .stage-camera button, .stage-3d { min-height: 36px; min-width: 36px; }
   .landing-enter { flex: 0 1 auto; }
   .landing-local { display: inline-flex; }
@@ -136,24 +136,24 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
     grid-template-rows: 1fr auto auto auto auto auto auto 1fr;
     grid-template-areas: ". stage" "kicker stage" "title stage" "lede stage" "key stage" "kpis stage" "cta stage" "proof stage";
     min-height: calc(100svh - 56px - 24px); align-items: start; }
-  .landing-hero > :not(.stage) { max-width: 560px; }
+  .landing-hero > :not(.investigation-stage) { max-width: 560px; }
   .landing h1 { font-size: clamp(44px, 4vw, 64px); }
   .landing-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .landing-kpis button { min-height: 76px; padding: 10px 14px; }
   .landing-kpis .tv { font-size: 28px; }
   .landing-kpis .tl { font-size: 13px; }
-  .stage { align-self: center; justify-self: center; width: 100%; max-width: 1100px;
+  .investigation-stage { align-self: center; justify-self: center; width: 100%; max-width: 1100px;
     height: min(calc(100svh - 104px), 1100px); min-height: 440px; }
 }
 /* Ultra-wide: the hero scales up instead of sitting small in the middle of the screen. */
 @media (min-width: 2560px) {
   .landing { width: min(2200px, 100%); }
   .landing h1 { font-size: clamp(64px, 2.6vw, 88px); }
-  .landing-hero > :not(.stage) { max-width: 760px; }
+  .landing-hero > :not(.investigation-stage) { max-width: 760px; }
   .landing-lede { font-size: 20px; }
   .landing-kpis .tv { font-size: 36px; }
   .landing-kpis .tl, .landing-proof, .stage-key { font-size: 15px; }
-  .stage { max-width: 1400px; height: min(calc(100svh - 104px), 1300px); }
+  .investigation-stage { max-width: 1400px; height: min(calc(100svh - 104px), 1300px); }
 }
 /* Touch laptops and tablets get 44px stage controls even where the mouse layout uses 36px. */
 @media (pointer: coarse) {
@@ -168,12 +168,12 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 #p-map[data-combined="false"] .combined-view { display: none; }
 #p-map[data-combined="false"] .ph { flex-wrap: wrap; height: auto; min-height: 46px; }
 .combined-view { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.combined-view .stage { flex: 1; min-height: 200px; border: 0; border-radius: 0; }
+.combined-view .investigation-stage { flex: 1; min-height: 200px; border: 0; border-radius: 0; }
 .combined-tools { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 12px;
   border-top: 1px solid var(--hair); font-size: 13px; }
 .combined-tools [role="status"] { margin-right: auto; color: var(--muted); }
 @media (max-width: 760px) {
-  .combined-view .stage { flex: none; height: clamp(290px, 85vw, 400px); }
+  .combined-view .investigation-stage { flex: none; height: clamp(290px, 85vw, 400px); }
   .combined-tools a { display: inline-flex; align-items: center; min-height: 44px; }
   .combined-tools a[hidden] { display: none; }
   #p-map .ph button, .combined-tools button { min-height: 44px; }
