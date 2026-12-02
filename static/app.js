@@ -452,9 +452,6 @@ function buildTabbar() {
   dots,
   el("span", { class: "tab-label" }, "More")));
   $("#sheet-scrim").addEventListener("click", () => setMenu(false));
-  document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && $("#rail").classList.contains("menu-open") && !$("#modal").open) { ev.preventDefault(); setMenu(false); }
-  });
   phone.addEventListener("change", () => setMenu(false));
   const strip = $("#strip"), toggle = $("#status-toggle");
   const expand = (on) => { strip.classList.toggle("expanded", on); toggle.setAttribute("aria-expanded", String(on)); };
@@ -2753,6 +2750,14 @@ function shortcutHelp() {
 
 function onShortcut(ev) {
   if (!shortcutsAllowed(ev)) return;
+  if ($("#rail").classList.contains("menu-open")) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      setMenu(false);
+      $("#tab-more").focus();
+    }
+    return;
+  }
   const keys = { j: () => moveSelection(1), k: () => moveSelection(-1), "/": focusSearch, "?": shortcutHelp, ...(state.keys || {}) };
   const action = Object.hasOwn(keys, ev.key) ? keys[ev.key] : null;
   if (!action) return;
