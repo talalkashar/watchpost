@@ -338,7 +338,13 @@ async function main() {
     }
     await admin.page.setViewportSize({ width: 1440, height: 900 });
 
-    const alertId = await admin.page.evaluate(async () => (await (await fetch("/api/alerts?status=open")).json())[0].id);
+    const alertId = await admin.page.evaluate(async () => (await (await fetch("/api/alerts?status=open&severity=critical,high")).json())[0].id);
+    // Age a real alert in the throwaway database so both pending SLA targets are overdue.
+    execFileSync("python3", ["-c", [
+      "import sqlite3, sys",
+      "with sqlite3.connect(sys.argv[1]) as db:",
+      "    db.execute(\"UPDATE alerts SET event_count = 12345, created_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days') WHERE id = ?\", (sys.argv[2],))",
+    ].join("\n"), path.join(server.dir, "ui.db"), String(alertId)]);
     const incidentId = await admin.page.evaluate(async () => (await (await fetch("/api/incidents")).json())[0]?.id);
     await checkGraphTouch(browser, 820, 1180, incidentId);
     await checkGraphTouch(browser, 820, 1180, incidentId, "hold");
@@ -410,6 +416,25 @@ async function main() {
               const bounds = wrap?.querySelector(".alert-title")?.getBoundingClientRect();
               return wrap && badge && bounds && bounds.left >= badge.right && bounds.top < badge.bottom && wrap.scrollWidth === wrap.clientWidth;
             }), `${width}px the badge sits beside the title and the queue fits without scrolling sideways`);
+            const overdueRow = page.locator(`.alert-results tr[data-id="${alertId}"]`);
+            check(await overdueRow.evaluate(/** @param {HTMLTableRowElement} tr */ (tr) => {
+              const badge = tr.querySelector('span[title*="ack and resolve"]');
+              const title = tr.querySelector(".alert-title")?.getBoundingClientRect();
+              const queue = tr.closest(".table-wrap");
+              if (!(badge instanceof HTMLElement) || !badge.checkVisibility() || !badge.innerText.includes("overdue")
+                || !title || !queue) return false;
+              const bounds = tr.getBoundingClientRect(), flag = badge.getBoundingClientRect();
+              const status = tr.querySelector(".st-open")?.getBoundingClientRect(), count = tr.cells[4].getBoundingClientRect();
+              const time = tr.querySelector("time b")?.getBoundingClientRect(), date = tr.querySelector("time small")?.getBoundingClientRect();
+              if (!status || !time || !date) return false;
+              const metadata = [status, count, time, date];
+              return flag.width > 0 && flag.height > 0 && flag.left >= bounds.left && flag.right <= bounds.right
+                && flag.left >= title.right && flag.top < title.bottom && flag.bottom > title.top
+                && metadata.every((r) => r.width > 0 && r.height > 0 && r.top >= title.bottom && r.bottom <= bounds.bottom)
+                && Math.max(...metadata.map((r) => r.top)) < Math.min(...metadata.map((r) => r.bottom))
+                && status.right <= count.left && count.right <= time.left && time.right <= date.left
+                && date.right <= bounds.right && queue.scrollWidth === queue.clientWidth;
+            }), `${width}px overdue alert keeps status, event count and full timestamp on the second line with a visible overdue badge and no queue overflow`);
             const title = await row.locator(".alert-title").textContent();
             const ruleId = await rule.textContent();
             await row.click();

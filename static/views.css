@@ -1111,15 +1111,25 @@ body[data-view="admin"] .sessions button.danger:focus-visible {
   .alert-results td:nth-child(2) { flex: 1; }
   .alert-results .alert-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .alert-results :is(th, td):nth-child(3) { display: none; }
-  /* Break after severity and title. The second line keeps its own column widths. */
+  /* Put the overdue flag after the title, with status, count and time on the next line. */
+  .alert-results td:nth-child(4), body[data-view="alerts"] .alert-results .cell-stack { display: contents; }
+  .alert-results .sla-badge > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .alert-results tr.clickable::after { content: ""; order: 1; flex-basis: 100%; }
-  .alert-results td:nth-child(n+4) { order: 2; margin-top: 5px; align-self: center; }
+  .alert-results .cell-stack > .pill:not(.sla-badge), .alert-results td:nth-child(n+5) { order: 2; margin-top: 5px; align-self: center; }
   .alert-results td:nth-child(5)::before { content: "Events "; }
   .alert-results td:last-child { margin-left: auto; }
   body[data-view="alerts"] .alert-results .stamp { flex-direction: row; align-items: baseline; gap: 4px; }
   /* Detail columns keep their tracks and scroll inside the card. */
   body[data-view="alerts"] .split .table-wrap table,
   body[data-view="incidents"] .split .table-wrap table { min-width: 700px; }
+}
+@media (max-width: 420px) {
+  /* Leave room for a longer status and multi-digit event count alongside the full timestamp. */
+  body[data-view="alerts"] #view > .card[data-kbd-list="alerts"] { padding-inline: 0; }
+  .alert-results tr.clickable { padding-inline: 4px; column-gap: 4px; }
+  body[data-view="alerts"] .alert-results .cell-stack > .pill:not(.sla-badge) { padding-inline: 4px; letter-spacing: 0; }
+  body[data-view="alerts"] .alert-results .num { font: 12px Arial, sans-serif; }
+  body[data-view="alerts"] #view .alert-results .stamp { font-family: Arial, sans-serif; gap: 3px; }
 }
 @media (max-width: 360px) {
   body[data-view="rules"] .card[id^="rule-"] { padding-inline: 6px; }

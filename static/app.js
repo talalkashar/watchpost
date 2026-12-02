@@ -645,8 +645,8 @@ function triageCard(t) {
 }
 
 // SLA badge for unresolved alerts past their ack or resolve target (sla_breach from /api/alerts).
-const slaBadge = (list) => (list && list.length ? el("span", { class: "pill sev-critical", title: `Past the ${list.join(" and ")} target for this severity` },
-  `SLA: ${list.join(" + ")} overdue`) : null);
+const slaBadge = (list) => (list && list.length ? el("span", { class: "pill sev-critical sla-badge", title: `Past the ${list.join(" and ")} target for this severity` },
+  el("span", {}, `SLA: ${list.join(" + ")} `), "overdue") : null);
 
 // ---------- alerts ----------
 // First visit shows the working queue. "all" is an explicit clear so a reset does not fall back to the default.
