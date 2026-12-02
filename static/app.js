@@ -124,13 +124,13 @@ function toast(msg, isError = false) {
   setTimeout(() => t.remove(), isError ? 7000 : 4000);
 }
 
-async function api(path, { method = "GET", body, raw, contentType, allow = [] } = {}) {
+async function api(path, { method = "GET", body, raw, contentType, allow = [], signal } = {}) {
   const headers = {};
   if (method !== "GET" && state.csrf) headers["X-CSRF-Token"] = state.csrf;
   let payload;
   if (raw !== undefined) { payload = raw; headers["Content-Type"] = contentType || "text/plain"; }
   else if (body !== undefined) { payload = JSON.stringify(body); headers["Content-Type"] = "application/json"; }
-  const res = await fetch(path, { method, headers, body: payload, credentials: "same-origin" });
+  const res = await fetch(path, { method, headers, body: payload, signal, credentials: "same-origin" });
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
   if (res.status === 401 && path !== "/api/auth/me" && path !== "/api/auth/login" && path !== "/api/auth/mfa") { showLogin(); throw new Error("Session expired"); }
@@ -174,12 +174,12 @@ async function readView(view, read) {
 }
 
 let graphModule;
-async function openGraph() {
+async function openGraph(before) {
   // A late module fetch follows the same navigation guard as a late API read.
   const graph = await readView("graph", () => import("./graph.js"));
   if (graph) {
     graphModule = graph;
-    await graph.open();
+    await graph.open(before);
   }
 }
 
@@ -532,9 +532,9 @@ function route() {
   syncTabbar(view);
   graphModule?.unmount();
   if (view !== "dashboard") Dash.unmount();
-  const loading = el("p", { class: "muted", role: "status" }, "Loading…");
+  const loading = el("p", { class: "muted", role: "status" }, view === "graph" ? "Loading investigation graph…" : "Loading…");
   render(loading);
-  const views = { dashboard: socDashboard, graph: openGraph, incidents: () => id ? incidentDetail(Number(id)) : incidentList(),
+  const views = { dashboard: socDashboard, graph: () => openGraph(id), incidents: () => id ? incidentDetail(Number(id)) : incidentList(),
     alerts: () => (id ? alertDetail(Number(id)) : alerts()), events, overview, ingest, rules: () => rules(id),
     noise: noiseLab, coverage: coverageView, health, admin, account, hunt: () => huntView(huntQueryFromHash([id, ...rest].join("/"))),
     entity: () => entityDetail(id, decodeURIComponent(rest.join("/"))) };
@@ -542,7 +542,10 @@ function route() {
   guarded(async () => {
     try { await load(); }
     catch (error) {
-      if (loading.isConnected) render(el("p", { class: "error", role: "alert" }, error.message));
+      if (loading.isConnected) {
+        render(el("p", { class: "error", role: "alert" }, error.message),
+          view === "graph" ? el("button", { type: "button", onclick: route }, "Retry graph") : null);
+      }
       throw error;
     }
   });

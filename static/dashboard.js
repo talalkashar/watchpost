@@ -354,6 +354,7 @@ const Live = {
     if (this.es) { this.es.close(); this.es = null; }
     for (const t of Object.values(this.timers)) { clearInterval(t); clearTimeout(t); }
     this.timers = {};
+    this.summaryRequest = null;
     this.setMode("off");
   },
 
@@ -450,14 +451,20 @@ const Live = {
   scheduleRefresh: debounce(() => { Live.refreshSummary(); Live.refreshIncidents(); }, 1200),
   async refreshSummary() {
     if (!state.user) return;
+    if (this.summaryRequest) return this.summaryRequest;
+    const user = state.user;
+    const request = this.summaryRequest = api("/api/dashboard").catch(() => null);
     try {
-      const d = await api("/api/dashboard");
+      const d = await request;
+      if (!d || user !== state.user) return;
       this.summary = d;
       this.epm = d.events_per_minute.slice();
       if (!this.lastEventId) this.lastEventId = Math.max(0, ...(d.recent_events || []).map((e) => e.id || 0));
       this.renderStrip();
       if (Dash.mounted) Dash.update(d);
-    } catch { /* offline; the strip keeps its last values */ }
+    } finally {
+      if (this.summaryRequest === request) this.summaryRequest = null;
+    }
   },
   async refreshIncidents() {
     if (!state.user) return;

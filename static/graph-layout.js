@@ -3,7 +3,7 @@ export function seedLayout(nodes, edges, aspect = 1) {
   const incidents = nodes.filter(n => n.type === "incident");
   for (const [i, n] of nodes.entries()) {
     const a = i * 2.39996323, r = Math.sqrt(i) * 47;
-    Object.assign(n, { x: Math.cos(a) * r, y: Math.sin(a) * r, vx: 0, vy: 0 });
+    Object.assign(n, { x: Math.cos(a) * r, y: Math.sin(a) * r, vx: 0, vy: 0, degree: 0 });
   }
   const spread = Math.sqrt(nodes.length) * 66;
   for (const [i, n] of incidents.entries()) {
@@ -11,6 +11,7 @@ export function seedLayout(nodes, edges, aspect = 1) {
     n.homeX = n.x = r * Math.cos(a) * Math.sqrt(aspect); n.homeY = n.y = r * Math.sin(a) / Math.sqrt(aspect);
   }
   for (const { type, a, b } of edges) {
+    a.degree++; b.degree++;
     if (type === "membership") {
       a.x = b.x + 96 * Math.cos(a.id * 2.4); a.y = b.y + 96 * Math.sin(a.id * 2.4);
     }
@@ -35,9 +36,9 @@ export function stepLayout(nodes, edges) {
   const grid = new Map();
   for (const n of nodes) {
     const gx = Math.floor(n.x / spacing), gy = Math.floor(n.y / spacing);
-    for (let i = gx - 1; i <= gx + 1; i++) {
-      for (let j = gy - 1; j <= gy + 1; j++) {
-        const near = grid.get(i + j * cols);
+    for (let i = -1; i <= 1; i++) {
+      for (let j = -1; j <= 1; j++) {
+        const near = grid.get((gx + i) + (gy + j) * cols);
         if (!near) continue;
         for (const m of near) {
           const dx = m.x - n.x, dy = m.y - n.y, d2 = Math.max(9, dx * dx + dy * dy);
@@ -57,7 +58,10 @@ export function stepLayout(nodes, edges) {
     const member = type === "membership";
     const stiffness = member ? .049 : type === "evidence" ? .019 : .009;
     const f = (1 - (member ? 66 : 86) / Math.max(1, Math.hypot(dx, dy))) * stiffness;
-    a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+    // Average each endpoint's spring force. A hub can have hundreds of links
+    // pulling at once, which otherwise makes the integrator diverge.
+    const fa = f / a.degree, fb = f / b.degree;
+    a.vx += dx * fa; a.vy += dy * fa; b.vx -= dx * fb; b.vy -= dy * fb;
   }
   for (const n of nodes) {
     if (n.pinned) { n.vx = n.vy = 0; continue; }

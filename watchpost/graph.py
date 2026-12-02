@@ -4,21 +4,23 @@ from collections import defaultdict
 
 from . import correlate, incidents
 
-ALERT_LIMIT = 180
-NODE_LIMIT = 500
+ALERT_LIMIT = 40
+NODE_LIMIT = 200
 EVIDENCE_LIMIT = 64
-EVIDENCE_EDGE_LIMIT = 2000
+EVIDENCE_EDGE_LIMIT = 480
 
 
-def snapshot(conn):
+def snapshot(conn, before=None):
+    last_id = before - 1 if before is not None else 2**63 - 1
     rows = conn.execute(
         "SELECT a.id, a.title, a.severity, a.rule_id, r.name, r.techniques,"
         " i.id AS incident_id, i.title AS incident_title, i.severity AS incident_severity"
         " FROM alerts a LEFT JOIN rules r ON r.id=a.rule_id"
         " LEFT JOIN incident_alerts ia ON ia.alert_id=a.id LEFT JOIN incidents i ON i.id=ia.incident_id"
-        " ORDER BY a.id DESC LIMIT ?", (ALERT_LIMIT + 1,)).fetchall()
+        " WHERE a.id <= ? ORDER BY a.id DESC LIMIT ?", (last_id, ALERT_LIMIT + 1)).fetchall()
     limited = len(rows) > ALERT_LIMIT
     rows = rows[:ALERT_LIMIT]
+    next_before = rows[-1]["id"] if limited else None
     nodes, edges = [], []
     alerts, cases, entities = {}, {}, {}
     sightings = defaultdict(list)
@@ -91,7 +93,10 @@ def snapshot(conn):
                     witnesses[newer] = candidate
     for newer, (_, older) in sorted(witnesses.items()):
         edge(older, newer, "correlation")
-    return {"nodes": nodes, "edges": edges, "limited": limited}
+    result = {"nodes": nodes, "edges": edges, "limited": limited}
+    if next_before is not None:
+        result["next_before"] = next_before
+    return result
 
 
 def mask_snapshot(data, masker):

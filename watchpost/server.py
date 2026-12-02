@@ -899,7 +899,8 @@ def dashboard_investigation(req):
 
 @route("GET", "/api/graph")
 def investigation_graph(req):
-    return graph.snapshot(req.conn)
+    before = queries._int(req.query.get("before"), "before", None, 1, 2**63 - 1)
+    return graph.snapshot(req.conn, before)
 
 
 @route("GET", "/api/entities")
@@ -1482,14 +1483,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status, payload, content_type="application/json", extra_headers=None):
         body = payload if isinstance(payload, bytes) else json.dumps(payload, default=str).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        for key, value in (extra_headers or {}).items():
-            self.send_header(key, value)
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            for key, value in (extra_headers or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
     def _content_length(self):
         """The single Content-Length as an int, or an error string.

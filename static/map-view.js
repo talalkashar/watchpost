@@ -80,6 +80,8 @@ class AttackMapView {
       el("button", { type: "button", class: "stage-3d", hidden: true }, "Enable 3D"));
     this.caseLink = el("a", { hidden: true });
     this.stageStatus = el("span", { role: "status" }, "Loading investigation…");
+    this.retry = el("button", { type: "button", class: "ghost", hidden: true }, "Retry investigation");
+    on(this.retry, "click", () => this.loadInvestigation(true));
     this.nextCase = el("button", { type: "button", class: "ghost", disabled: true }, "Next incident");
     on(this.nextCase, "click", () => this.composite?.cycleIncident());
     this.detailToggle = el("button", { type: "button", class: "ghost" }, "Map details");
@@ -87,7 +89,7 @@ class AttackMapView {
     this.card = panel("p-map", "Investigation map", [this.detailToggle,
       el("div", { class: "orbit-modes", role: "group", "aria-label": "Map projection" }, this.globeButton, this.flatButton)],
       el("div", { class: "combined-view" }, this.combinedStage,
-        el("div", { class: "combined-tools" }, this.stageStatus, this.caseLink, this.nextCase,
+        el("div", { class: "combined-tools" }, this.stageStatus, this.retry, this.caseLink, this.nextCase,
           el("a", { href: "#graph" }, "Open full graph"))),
       el("div", { class: "orbit-main" }, el("div", { class: "orbit-view" }, this.stage, cameraTools), this.side),
       el("dl", { class: "orbit-metrics" }, metric("Mapped arcs", "map-count"), metric("Events/min", "map-rate"),
@@ -130,7 +132,7 @@ class AttackMapView {
     this.combined = on;
     this.card.dataset.combined = String(on);
     this.detailToggle.textContent = on ? "Map details" : "Combined view";
-    if (on) this.loadInvestigation();
+    if (on) this.loadInvestigation(true);
     else {
       this.composite?.dispose();
       this.composite = null;
@@ -139,19 +141,27 @@ class AttackMapView {
     this.refreshMode();
   }
 
-  async loadInvestigation() {
-    if (!this.combined || this.fetching || this.life.signal.aborted) return;
+  async loadInvestigation(retry = false) {
+    if (!this.combined || this.fetching || this.life.signal.aborted || (!this.retry.hidden && !retry)) return;
     this.fetching = true;
+    this.retry.hidden = true;
+    if (!this.pulse) this.stageStatus.textContent = "Loading investigation…";
     try {
       const [{ createStage }, pulse] = await Promise.all([
-        import("./hero-stage.js"), api("/api/dashboard/investigation"),
+        import("./hero-stage.js"), api("/api/dashboard/investigation", { signal: this.life.signal }),
       ]);
       if (this.life.signal.aborted || !this.combined) return;
+      if (!Array.isArray(pulse?.graph?.nodes) || !Array.isArray(pulse?.graph?.edges) || !Array.isArray(pulse.arcs)) {
+        throw new Error("The investigation response was incomplete. Please try again.");
+      }
       this.composite ??= createStage(this.combinedStage, { onSelect: selection => this.showCase(selection) });
       this.pulse = pulse;
       this.renderInvestigation();
     } catch (error) {
-      if (!this.life.signal.aborted) this.stageStatus.textContent = `Investigation unavailable: ${error.message}`;
+      if (!this.life.signal.aborted) {
+        this.stageStatus.textContent = `Investigation unavailable: ${error.message}`;
+        this.retry.hidden = false;
+      }
     } finally {
       this.fetching = false;
     }
