@@ -130,15 +130,14 @@ def build(conn, replay_minutes=0, replaying=False):
 def pulse(conn, config, replaying=False):
     """The cached pulse for this database. At most one rebuild per CACHE_SECONDS."""
     key = config.db_path
-    now = time.monotonic()
     with _lock:
+        now = time.monotonic()
         hit = _cache.get(key)
         if hit and now - hit[0] < CACHE_SECONDS:
             return hit[1]
-    data = build(conn, config.demo_loop_minutes, replaying)
-    with _lock:
-        _cache[key] = (now, data)
-    return data
+        data = build(conn, config.demo_loop_minutes, replaying)
+        _cache[key] = (time.monotonic(), data)
+        return data
 
 
 def clear_cache():

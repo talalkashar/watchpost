@@ -33,8 +33,17 @@ const Graph = (() => {
     }
   }
 
-  async function open() {
-    const data = await readView("graph", () => api("/api/graph"));
+  async function open(before) {
+    const request = new AbortController();
+    dispose = () => request.abort();
+    const url = before ? "/api/graph?before=" + encodeURIComponent(before) : "/api/graph";
+    const data = await readView("graph", async () => {
+      const page = await api(url, { signal: request.signal });
+      if (!Array.isArray(page?.nodes) || !Array.isArray(page?.edges)) {
+        throw new Error("The graph response was incomplete. Please try again.");
+      }
+      return page;
+    });
     if (!data) return;
     const nodes = data.nodes.map((n) => ({
       ...n, color: n.type === "alert" ? severityColor[n.severity] : types[n.type].color,
@@ -99,7 +108,9 @@ const Graph = (() => {
       el("div", { class: "graph-workspace" }, el("div", { class: "graph-map" }, stage,
         el("footer", { class: "graph-footer" }, el("span", { class: "graph-hint" },
           mobile.matches ? "Pinch to zoom · Hold to inspect" : "Drag to pan · Scroll to zoom · Click to investigate"), camera)), key),
-      data.limited ? el("p", { class: "graph-limit" }, "Showing a bounded sample of the latest alerts and their evidence.") : null);
+      data.limited || before ? el("p", { class: "graph-limit" }, "Showing a sample of alert evidence. ",
+        data.next_before ? el("a", { href: "#graph/" + data.next_before }, "Older alerts") : null,
+        before ? [" ", el("a", { href: "#graph" }, "Latest alerts")] : null) : null);
     render(desk);
 
     function update() {

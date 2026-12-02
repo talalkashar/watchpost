@@ -30,3 +30,20 @@ test("signals follow visible evidence to its own alert and incident", () => {
   assert.deepEqual(signalChains(links.slice(0, 2), incident), [[alert, incident]]);
   assert.deepEqual(signalChains([], null), []);
 });
+
+test("a dense incident and shared entity settle within the first paint budget", () => {
+  const hub = { type: "incident", id: 0 }, host = { type: "host", id: 1 };
+  const alerts = Array.from({ length: 180 }, (_, i) => ({ type: "alert", id: i + 2 }));
+  const nodes = [hub, host, ...alerts];
+  const edges = alerts.flatMap(a => [
+    { a, b: hub, type: "membership" }, { a, b: host, type: "evidence" },
+  ]);
+  seedLayout(nodes, edges);
+  const start = performance.now();
+  for (let step = 0; step < 140; step++) {
+    stepLayout(nodes, edges);
+    // Check every step, before unsafe integer coordinates could hang an older solver.
+    assert.ok(nodes.every(n => Math.abs(n.x) < 10000 && Math.abs(n.y) < 10000));
+  }
+  assert.ok(performance.now() - start < 1500);
+});

@@ -1,9 +1,14 @@
 """Investigation graph API, evidence boundaries, viewer masking and snapshot limits."""
 
-from unittest.mock import patch
+import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock, patch
 
 from tests.helpers import ServerTestCase
 from watchpost import graph
+from watchpost.server import Handler
 
 
 STAMP = "2026-11-21T00:00:00Z"
@@ -100,3 +105,67 @@ class GraphTests(ServerTestCase):
         with patch.object(graph, "snapshot", side_effect=RuntimeError("boom")):
             self.assertEqual(viewer.get("/api/graph")[0], 500)
         self.assertTrue(self.db.execute("SELECT 1 FROM error_log WHERE message LIKE '%boom%'").fetchone())
+
+    def test_dense_pages_have_bounded_time_and_payload(self):
+        for i in range(2 * graph.ALERT_LIMIT + 1):
+            alert = self.add_alert("Dense fixture")
+            for j in range(16):
+                self.add_event(alert, j, host=f"host-{i}-{j}", user=f"user-{j}")
+        client = self.client("viewer")
+        url = "/api/graph"
+        seen = []
+        while url:
+            start = time.monotonic()
+            status, page, _ = client.get(url)
+            self.assertEqual(status, 200)
+            self.assertLess(time.monotonic() - start, 1.5)
+            self.assertLess(len(json.dumps(page).encode()), 100 * 1024)
+            ids = [n["ref"] for n in page["nodes"] if n["type"] == "alert"]
+            self.assertLessEqual(len(ids), graph.ALERT_LIMIT)
+            seen.extend(ids)
+            cursor = page.get("next_before")
+            if cursor:
+                self.assertEqual(cursor, min(ids))
+            url = f"/api/graph?before={cursor}" if cursor else None
+        self.assertEqual(seen, list(range(2 * graph.ALERT_LIMIT + 1, 0, -1)))
+        self.assertEqual(client.get("/api/graph?before=-1")[0], 400)
+
+    def test_graph_read_does_not_block_health(self):
+        started, finish = threading.Event(), threading.Event()
+        graph_client, health_client = self.client("viewer"), self.client("viewer")
+        snapshot = graph.snapshot
+
+        def slow_snapshot(*args):
+            started.set()
+            if not finish.wait(5):
+                raise TimeoutError("health was blocked behind graph")
+            return snapshot(*args)
+
+        with patch.object(graph, "snapshot", slow_snapshot), ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(graph_client.get, "/api/graph")
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertEqual(health_client.get("/api/health")[0], 200)
+            finally:
+                finish.set()
+            self.assertEqual(pending.result()[0], 200)
+
+    def test_disconnected_health_client_is_a_quiet_close(self):
+        # Exercise the real dispatcher and response writer, with a peer that
+        # disconnects either during header flush or during the JSON body.
+        for exc in (BrokenPipeError, ConnectionResetError):
+            for write in (1, 2):
+                viewer = self.client("viewer")
+                writes = Mock(side_effect=[None] * (write - 1) + [exc()])
+                original = Handler._send
+
+                def disconnect(handler, *args, **kwargs):
+                    handler.wfile.write = writes
+                    return original(handler, *args, **kwargs)
+
+                with patch.object(Handler, "_send", disconnect):
+                    with self.assertRaises(ConnectionError):
+                        viewer.get("/api/health")
+                self.assertEqual(writes.call_count, write)
+                self.assertEqual(self.db.execute("SELECT COUNT(*) FROM error_log").fetchone()[0], 0)
+                self.assertEqual(viewer.get("/api/health")[0], 200)

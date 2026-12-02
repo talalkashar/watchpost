@@ -186,7 +186,7 @@ Returns a read-only snapshot with `nodes`, `edges`, and a boolean `limited`. Eac
 
 Each edge has a `source` and `target` node id. An `evidence` edge joins an alert to an entity on one of its linked events. A `membership` edge joins an alert to its stored incident. A `correlation` edge connects alerts in that incident with sightings of the same entity at most 30 minutes apart. The graph shows one such neighbor per newer alert when available among adjacent sightings.
 
-The snapshot considers the 180 newest alert ids and the 64 highest evidence event ids per alert, capped at 500 nodes and 2,000 evidence edges. `limited` is true when one of those bounds trims the snapshot. An empty store returns two empty arrays and `limited: false`.
+Each page considers up to 40 alerts in descending id order and the 64 highest evidence event ids per alert, capped at 200 nodes and 480 evidence edges. When older alerts exist, pass the returned `next_before` value to `GET /api/graph?before=<id>`. The cursor is exclusive. Node indices and connections are local to each page. `limited` is true when one of those bounds trims the snapshot. An empty store returns two empty arrays and `limited: false`.
 
 ### `GET /api/metrics` window
 
