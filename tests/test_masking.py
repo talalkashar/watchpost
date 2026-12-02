@@ -180,6 +180,9 @@ class AsciiFoldCandidateTests(unittest.TestCase):
 
 
 class MaskingServerTests(ServerTestCase):
+    def config_overrides(self):
+        return {"public_demo": True}  # the sweep also checks the public pulse
+
     def setUp(self):
         super().setUp()
         self.admin = self.client("admin")

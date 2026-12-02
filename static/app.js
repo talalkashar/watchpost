@@ -4,6 +4,7 @@
 // charts are SVG strings from charts.js/map.js with every text value escaped.
 
 const state = { user: null, csrf: null, view: "dashboard", viewId: null, keys: null, restore: null, focusSearch: false };
+const detailTrail = [];
 const ROLE_RANK = { viewer: 1, analyst: 2, admin: 3 };
 const can = (role) => state.user && ROLE_RANK[state.user.role] >= ROLE_RANK[role];
 
@@ -132,7 +133,7 @@ async function api(path, { method = "GET", body, raw, contentType, allow = [] } 
   const res = await fetch(path, { method, headers, body: payload, credentials: "same-origin" });
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
-  if (res.status === 401 && path !== "/api/auth/login" && path !== "/api/auth/mfa") { showLogin(); throw new Error("Session expired"); }
+  if (res.status === 401 && path !== "/api/auth/me" && path !== "/api/auth/login" && path !== "/api/auth/mfa") { showLogin(); throw new Error("Session expired"); }
   if (!res.ok && res.status !== 207 && !allow.includes(res.status)) {
     const err = new Error((data && data.error) || `HTTP ${res.status}`);
     err.status = res.status; err.data = data;
@@ -208,18 +209,91 @@ function openModal(trigger = document.activeElement) {
 
 // ---------- auth ----------
 function showLogin() {
+  Dash.unmount();
   graphModule?.unmount();
   viewRevision++;
   state.focusSearch = false;
-  state.user = null; state.csrf = null;
+  state.user = null; state.csrf = null; detailTrail.length = 0;
   document.title = consoleTitle(false);
   Live.stop();
   document.body.classList.remove("authed");
-  $("#login-view").hidden = false;
-  Motion.intro($("#login-view"));
   mfaStep(null);
   $("#rail").hidden = true; $("#strip").hidden = true; $("#who").hidden = true;
+  setTabbar(false);
+  consoleOn = false;
   render();
+  showLanding();
+}
+
+// Signed out on a server with SIEM_PUBLIC_DEMO=1, a visitor lands straight inside the read-only console:
+// POST /api/auth/demo opens a password-free viewer session and the dashboard appears. Any other server
+// answers 404 and we show the ordinary sign-in card instead; that answer is remembered in landingOff.
+// "#signin" is the sign-in card's own history entry, so Back returns to the live console.
+let landingOff = false, consoleOn = false, demoEntry = null;
+async function signInCard() {
+  document.documentElement.classList.remove("wp-deciding");
+  const back = $("#landing-back");
+  back.hidden = true;
+  $("#login-view").hidden = false;
+  Motion.intro($("#login-view"));
+  if (landingOff) return;
+  // A direct #signin visit or a password-session reload has never tried demo entry.
+  try {
+    const res = await fetch("/api/auth/demo", { credentials: "same-origin" });
+    back.hidden = !(res.ok && (await res.json()).available === true);
+  } catch { /* The password form also works when availability cannot be checked. */ }
+}
+// The signed-out front door. A demo viewer already holding a session just gets the console; a fresh
+// visitor is signed in as the read-only viewer and dropped on the dashboard. "#signin" keeps the card.
+function showLanding() {
+  $("#login-view").hidden = true;
+  if (landingOff || (!state.user && location.hash === "#signin")) return signInCard();
+  if (state.user) {
+    document.documentElement.classList.remove("wp-deciding");
+    if (!consoleOn || !location.hash || location.hash === "#live" || location.hash === "#signin") {
+      history.replaceState(null, "", "#dashboard");
+    }
+    return route();
+  }
+  enterDemo();
+}
+function enterDemo() {
+  if (!demoEntry) demoEntry = autoEnterDemo().finally(() => { demoEntry = null; });
+}
+async function autoEnterDemo() {
+  try {
+    const res = await fetch("/api/auth/demo", { method: "POST", credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json" }, body: "{}" });
+    document.documentElement.classList.remove("wp-deciding");
+    if (res.status === 404) { landingOff = true; return signInCard(); }  // this server has no public demo
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { landingOff = true; return signInCard(); }  // busy or rate-limited: offer the sign-in card
+    if (!location.hash || location.hash === "#live" || location.hash === "#signin") history.replaceState(null, "", "#dashboard");
+    onLogin(data);
+  } catch {
+    document.documentElement.classList.remove("wp-deciding");
+    landingOff = true;
+    signInCard();
+  }
+}
+function showConsole() {
+  if (consoleOn) return;
+  consoleOn = true;
+  document.documentElement.classList.remove("wp-deciding");
+  document.body.classList.add("authed");
+  $("#rail").hidden = false; $("#strip").hidden = false; $("#who").hidden = false;
+  setTabbar(true);
+  refreshBanner();
+  Live.start();
+}
+function homeLinks() {
+  for (const a of document.querySelectorAll(".brand-home")) a.href = "#dashboard";
+}
+// Signed out, the hash only picks between the live console (auto-entered) and the sign-in card.
+function signedOutRoute() {
+  if (landingOff) return;
+  mfaStep(null);
+  if (location.hash === "#signin") signInCard(); else showLanding();
 }
 
 async function boot() {
@@ -240,14 +314,24 @@ async function boot() {
       if (data.mfa_required) mfaStep(data.mfa_token); else onLogin(data);
     } catch (e) { $("#login-error").textContent = e.message; }
   });
-  $("#logout").addEventListener("click", async () => { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); showLogin(); });
+  $("#landing-back").addEventListener("click", () => {
+    mfaStep(null);
+    $("#login-view").hidden = true;
+    enterDemo();
+  });
+  $("#logout").addEventListener("click", async () => {
+    await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+    history.replaceState({ wp: "signin" }, "", "#signin");  // sign-out lands on the operator sign-in card
+    showLogin();
+  });
   document.querySelectorAll("#nav button").forEach((b) => b.addEventListener("click", () => {
     const menuOpen = $("#rail").classList.contains("menu-open");
     go(b.dataset.view);
-    if (menuOpen) { setMenu(false); $("#nav-toggle").focus(); }  // the button just clicked is about to be hidden
+    if (menuOpen) { setMenu(false); (phone.matches ? $("#tab-more") : $("#nav-toggle")).focus(); }  // the button just clicked is about to be hidden
   }));
   $("#nav-toggle").addEventListener("click", () => setMenu($("#nav-toggle").getAttribute("aria-expanded") !== "true"));
   $("#kbd-help").addEventListener("click", shortcutHelp);
+  buildTabbar();
   $("#modal").addEventListener("close", () => {
     // Back to the trigger; if a re-render removed it, to <main>, so focus never stays in the closed dialog.
     const back = modalReturn && modalReturn.isConnected && modalReturn !== document.body ? modalReturn : $("#main");
@@ -256,6 +340,7 @@ async function boot() {
   });
   document.addEventListener("keydown", onShortcut);
   window.addEventListener("hashchange", () => {
+    if (!state.user) return signedOutRoute();
     const target = document.getElementById(location.hash.slice(1));
     if (target) target.scrollIntoView(); else route();
   });
@@ -301,33 +386,143 @@ function mfaStep(mfaToken) {
 
 function onLogin(data) {
   state.user = data.user; state.csrf = data.csrf_token;
+  state.demoSession = data.demo_session === true;
   $("#login-view").hidden = true;
-  document.body.classList.add("authed");
-  $("#rail").hidden = false; $("#strip").hidden = false; $("#who").hidden = false;
   const { username, role } = data.user;
   const name = role === "viewer" && username === "viewer" ? "Viewer" : username;
   $("#who-name").textContent = `${name} · ${role === "viewer" ? "read-only" : role}`;
   $("#masked-pill")?.remove();
   if (data.masked) $("#who-name").after(el("span", { class: "pill tag", id: "masked-pill", title: "Masked view: usernames and internal IP addresses are shown as consistent pseudonyms (user-…, internal-…). Public IPs are not masked. Filters and pivots on a pseudonym still work." }, "Masked view"));
   document.querySelectorAll("#nav [data-role]").forEach((b) => { b.hidden = !can(b.dataset.role); });
-  route();
-  refreshBanner();
-  Live.start();
+  $('#nav [data-view="account"]').hidden = state.demoSession;
+  homeLinks();
+  route();  // shows the console (the demo viewer lands on the dashboard like any other user)
 }
 
 function go(view, id) { location.hash = id ? `${view}/${id}` : view; }
 
-// Narrow screens fold the nav behind a Menu button (CSS shows the button below 760px only).
+// Narrow screens fold the nav into a sheet opened by the tab bar's More button (and the Menu button it replaced).
+const phone = matchMedia("(max-width: 760px)");
+const CORE_VIEWS = ["dashboard", "graph", "incidents", "alerts"];
+// Menu labels are short; the page titles they open are longer. Hovering or a screen reader gets the full title.
+const PAGE_TITLES = { graph: "Investigation graph", events: "Event search", overview: "Metrics overview",
+  rules: "Detection rules", coverage: "ATT&CK coverage", health: "System health", account: "Account security", admin: "Administration" };
+let moreLabel = "More";
+// The More tab takes the open tool's name; a few are too long for a fifth of a phone.
+const TAB_SHORT = { rules: "Rules", noise: "Noise" };
 function setMenu(open) {
-  $("#rail").classList.toggle("menu-open", open);
+  const rail = $("#rail");
+  const wasOpen = rail.classList.contains("menu-open");
+  rail.classList.toggle("menu-open", open);
   $("#nav-toggle").setAttribute("aria-expanded", String(open));
+  const more = $("#tab-more");
+  if (!more) return;
+  const sheet = open && phone.matches;
+  $("#sheet-scrim").hidden = !sheet;
+  $("#main").inert = sheet; $("#strip").inert = sheet;
+  more.setAttribute("aria-expanded", String(open));
+  more.querySelector(".tab-label").textContent = open ? "Close" : moreLabel;
+  // Focus the current tool when it lives in the sheet (that also scrolls it into view), else the first one.
+  if (sheet && !wasOpen) {
+    const tools = [...rail.querySelectorAll("#nav button")].filter(button => button.getClientRects().length);
+    (tools.find(button => button.hasAttribute("aria-current")) || tools[0])?.focus();
+  }
+  if (!open && wasOpen && rail.contains(document.activeElement)) more.focus();
+}
+function setTabbar(on) { $("#tabbar").hidden = !on; if (!on) setMenu(false); }
+
+function buildTabbar() {
+  const bar = $("#tabbar");
+  const ns = "http://www.w3.org/2000/svg";
+  const dots = document.createElementNS(ns, "svg");
+  dots.setAttribute("viewBox", "0 0 16 16"); dots.setAttribute("aria-hidden", "true");
+  for (const x of [3, 8, 13]) {
+    const c = document.createElementNS(ns, "circle");
+    for (const [k, v] of Object.entries({ cx: x, cy: 8, r: 1.3 })) c.setAttribute(k, v);
+    dots.append(c);
+  }
+  for (const view of CORE_VIEWS) {
+    const src = $(`#nav button[data-view="${view}"]`);
+    const b = el("button", { type: "button", "data-view": view, onclick: () => { setMenu(false); go(view); } },
+      src.querySelector("svg").cloneNode(true), el("span", { class: "tab-label" }, src.textContent.trim()));
+    bar.append(b);
+  }
+  bar.append(el("button", { type: "button", id: "tab-more", "aria-controls": "rail", "aria-expanded": "false",
+    onclick: () => setMenu(!$("#rail").classList.contains("menu-open")) },
+  dots,
+  el("span", { class: "tab-label" }, "More")));
+  $("#sheet-scrim").addEventListener("click", () => setMenu(false));
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && $("#rail").classList.contains("menu-open") && !$("#modal").open) { ev.preventDefault(); setMenu(false); }
+  });
+  phone.addEventListener("change", () => setMenu(false));
+  const strip = $("#strip"), toggle = $("#status-toggle");
+  const expand = (on) => { strip.classList.toggle("expanded", on); toggle.setAttribute("aria-expanded", String(on)); };
+  toggle.addEventListener("click", (ev) => { ev.stopPropagation(); expand(!strip.classList.contains("expanded")); });
+  // The whole compact strip is a large tap target on a phone; the button is the accessible control.
+  strip.addEventListener("click", (ev) => { if (phone.matches && !ev.target.closest("a, button")) expand(!strip.classList.contains("expanded")); });
+  for (const [view, title] of Object.entries(PAGE_TITLES)) {
+    const b = $(`#nav button[data-view="${view}"]`);
+    if (b) b.title = title;
+  }
+}
+
+function syncTabbar(view) {
+  const core = CORE_VIEWS.includes(view);
+  for (const b of document.querySelectorAll("#tabbar [data-view]")) {
+    const on = b.dataset.view === view;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+  const more = $("#tab-more");
+  if (!more) return;
+  const inSheet = !core && $(`#nav button[data-view="${view}"]`);
+  more.classList.toggle("active", !core);
+  if (inSheet) more.setAttribute("aria-current", "page"); else more.removeAttribute("aria-current");
+  moreLabel = inSheet ? TAB_SHORT[view] || navLabel(view) : "More";
+  if (!$("#rail").classList.contains("menu-open")) more.querySelector(".tab-label").textContent = moreLabel;
+}
+const navLabel = (view) => $(`#nav button[data-view="${view}"]`)?.textContent.trim() || "";
+
+// Detail pages link back to where the analyst came from ("← Graph"), or to their list.
+function backLink(fallbackHash, fallbackLabel) {
+  const from = detailTrail.at(-2) || "";
+  const [view, id] = from.slice(1).split("/");
+  let label = "";
+  if (from && from !== location.hash) {
+    if (view === "incidents" && id) label = `Incident #${id}`;
+    else if (view === "alerts" && id) label = `Alert #${id}`;
+    else if (view === "entity") label = "Entity";
+    else if (view !== state.view) label = navLabel(view);
+  }
+  return label ? el("a", { href: from }, `← ${label}`) : el("a", { href: fallbackHash }, fallbackLabel);
+}
+
+// The shared password-free session has no personal account settings.
+function viewerRedirect() {
+  if (!state.demoSession) return false;
+  toast("Read-only demo: account and admin are hidden");
+  setTimeout(() => { history.replaceState(null, "", "#dashboard"); route(); });
+  return true;
 }
 
 function route() {
   if (!state.user) return;
-  const [view, id, ...rest] = ((location.hash === "#main" ? "" : location.hash.slice(1)) || "dashboard").split("/");
+  let raw = location.hash === "#main" ? "" : location.hash.slice(1);
+  if (raw === "live" || raw === "signin") { history.replaceState(null, "", "#dashboard"); raw = "dashboard"; }
+  showConsole();
+  homeLinks();
+  const [view, id, ...rest] = (raw || "dashboard").split("/");
   viewRevision++;
   if (view !== "hunt" || id) state.focusSearch = false;  // / requests focus on the plain Hunt route
+  const here = `#${[view, id, ...rest].filter((p) => p !== undefined).join("/")}`;
+  if (detailTrail.at(-1) !== here) {
+    if (detailTrail.length) window.scrollTo(0, 0);
+    const ancestor = detailTrail.indexOf(here);
+    if (ancestor >= 0) detailTrail.length = ancestor + 1;
+    else if (id && ["incidents", "alerts", "entity"].includes(view)) detailTrail.push(here);
+    else detailTrail.splice(0, detailTrail.length, here);
+  }
   state.view = view;
   state.viewId = id;
   document.body.dataset.view = view;
@@ -337,6 +532,7 @@ function route() {
     b.classList.toggle("active", b.dataset.view === view);
     if (b.dataset.view === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
+  syncTabbar(view);
   graphModule?.unmount();
   if (view !== "dashboard") Dash.unmount();
   const loading = el("p", { class: "muted", role: "status" }, "Loading…");
@@ -577,7 +773,7 @@ async function alertDetail(id) {
   });
 
   render(
-    el("p", {}, el("a", { href: "#alerts" }, "← All alerts")),
+    el("p", {}, backLink("#alerts", "← All alerts")),
     el("div", { class: "split" },
       el("div", {},
         el("div", { class: "card" },
@@ -860,7 +1056,7 @@ async function incidentDetail(id) {
   actions.append(el("a", { class: "button", href: `/api/incidents/${id}/case.json`, download: "" }, "Case timeline (JSON)"));
   actions.append(el("a", { class: "button", href: `/api/incidents/${id}/case.md`, download: "" }, "Case timeline (Markdown)"));
   render(
-    el("p", {}, el("a", { href: "#incidents" }, "← Incidents")),
+    el("p", {}, backLink("#incidents", "← Incidents")),
     el("div", { class: "split" },
       el("div", {},
         el("div", { class: "card" },
@@ -965,7 +1161,7 @@ async function entityDetail(kind, value) {
   const counted = e.contributions.filter((c) => c.counted);
   const weights = Object.entries(e.severity_weights).map(([s, w]) => `${s} ${w}`).join(", ");
   render(
-    el("p", {}, el("a", { href: "#dashboard" }, "← Dashboard")),
+    el("p", {}, backLink("#dashboard", "← Dashboard")),
     el("div", { class: "card" },
       el("div", { class: "row" }, pill(ENTITY_KINDS[e.kind], "stage")),
       el("h1", { style: { marginTop: "8px" } }, e.value),
@@ -2238,7 +2434,8 @@ async function health() {
 
 // ---------- admin ----------
 async function admin() {
-  if (!can("admin")) return render(el("p", {}, "Admins only."));
+  if (viewerRedirect()) return;
+  if (!can("admin")) return render(el("p", {}, "Admins only."), el("p", {}, el("a", { href: "#dashboard" }, "← Dashboard")));
   const result = await readView("admin", () => Promise.all([api("/api/tokens"), api("/api/audit"), api("/api/assets"), api("/api/audit/verify"), api("/api/sessions"), api("/api/retention"), api("/api/threat-intel")]));
   if (!result) return;
   const [tokens, audit, inventory, chain, sessions, kept, intel] = result;
@@ -2334,6 +2531,7 @@ function sessionsTable(rows, base, redraw, showUser = false) {
 }
 
 async function account() {
+  if (viewerRedirect()) return;
   const result = await readView("account", () => Promise.all([api("/api/auth/mfa/status"), api("/api/auth/sessions")]));
   if (!result) return;
   const [mfa, sessions] = result;

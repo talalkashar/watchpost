@@ -598,12 +598,31 @@ const Graph = (() => {
     intersection.observe(stage);
     observer = new ResizeObserver(resize); observer.observe(stage);
     dispose = () => {
+      saveCamera({ scale: scale * zoom, cx, cy, fit: followingFit, severity, types: [...shownTypes] });
       onScreen = false; controller.abort(); observer.disconnect(); intersection.disconnect();
       clearTimeout(holdTimer); clearTimeout(clickTimer); cancelAnimationFrame(frame);
     };
     const rect = stage.getBoundingClientRect();
     seedLayout(nodes, edges, clamp(rect.width / (rect.height || 1), .65, 2.5));
+    // "← Graph" from a detail page comes back to the same filters and camera (this tab only).
+    const saved = readCamera();
+    if (saved) {
+      if (severities.includes(saved.severity)) severity = saved.severity;
+      if (Array.isArray(saved.types)) for (const t of Object.keys(types)) if (!saved.types.includes(t)) shownTypes.delete(t);
+    }
     update(); resize();
+    // The absolute scale is kept: the layout is still settling, and refreshBounds holds scale * zoom steady.
+    if (saved && !saved.fit && bounds && [saved.scale, saved.cx, saved.cy].every(Number.isFinite)) {
+      followingFit = false;
+      cx = saved.cx; cy = saved.cy;
+      setZoom(clamp(saved.scale / scale, 1, bounds.maxZoom)); constrain(); requestDraw();
+    }
+  }
+  function readCamera() {
+    try { return JSON.parse(sessionStorage.getItem("wp.graph") || "null"); } catch { return null; }
+  }
+  function saveCamera(value) {
+    try { sessionStorage.setItem("wp.graph", JSON.stringify(value)); } catch { /* storage off: nothing to restore */ }
   }
 
   return { open, unmount() { if (dispose) dispose(); dispose = null; } };

@@ -1,0 +1,107 @@
+/* One navigation model. Desktop keeps the rail. A phone gets a bottom tab bar (the first four #nav views + More),
+   and More opens the same rail as a sheet. The strip is compact on every phone view; tapping it shows the rest. */
+.brand-home { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; color: inherit; text-decoration: none; border-radius: 8px; }
+#tabbar, .sheet-scrim, .status-toggle, .strip-home, .tl-short { display: none; }  /* after .brand-home: the strip logo is phone-only */
+
+/* A very wide screen keeps the console at a readable width instead of stretching panels thin. */
+@media (min-width: 2200px) {
+  body.authed { grid-template-columns: var(--rail) minmax(0, 2400px); justify-content: center; }
+}
+
+@media (max-width: 760px) {
+  body.authed { --tabbar: calc(64px + env(safe-area-inset-bottom));
+    --chrome-clearance: calc(var(--gutter) * 2 + var(--strip-height)); }
+  /* views.css and style.css set main's padding per view with higher specificity; the tab bar must win on all of them. */
+  body.authed main, body.authed[data-view] main, body.authed:not([data-view="dashboard"]) main {
+    padding-bottom: calc(var(--tabbar) + 12px) !important; }
+  body.authed .toasts { bottom: calc(var(--tabbar) + 8px); }
+  .nav-toggle { display: none; }
+
+  /* ---------- tab bar ---------- */
+  body.authed #tabbar:not([hidden]) { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); position: fixed; z-index: 42;
+    left: 0; right: 0; bottom: 0; height: var(--tabbar); padding: 0 4px env(safe-area-inset-bottom);
+    border-top: 1px solid var(--glass-border); background: var(--glass);
+    -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); }
+  #tabbar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0;
+    min-height: 64px; padding: 6px 2px; border: 0; border-radius: 0; background: transparent; color: var(--muted);
+    font: 600 11px/1.15 var(--sans); }
+  #tabbar button svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.25; }
+  #tabbar .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 360px) {
+    body.authed #tabbar:not([hidden]) { padding-inline: 0; }
+    #tabbar button { padding-inline: 0; font-size: 10.5px; letter-spacing: 0; }
+  }
+  #tabbar button.active, #tabbar button[aria-expanded="true"] { color: var(--ink); }
+  #tabbar button.active svg { stroke-width: 1.6; }
+  #tabbar button.active::before { content: ""; position: absolute; top: 0; width: 28px; height: 2px; border-radius: 0 0 2px 2px; background: var(--ink); }
+  #tabbar button { position: relative; }
+
+  /* ---------- More: the rail as a bottom sheet ---------- */
+  body.authed .rail:not(.menu-open) { display: none; }
+  body.authed .rail.menu-open { position: fixed; z-index: 41; left: 8px; right: 8px; top: auto; bottom: calc(var(--tabbar) + 8px);
+    height: auto; max-height: calc(86dvh - var(--tabbar)); overflow: hidden; display: flex; flex-direction: column; }
+  /* The strip already carries the logo; in the sheet the brand row would only push tools below the fold. */
+  body.authed .rail.menu-open .brand { display: none; }
+  body.authed .rail.menu-open #nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 24px), transparent); mask-image: linear-gradient(#000 calc(100% - 24px), transparent);
+    padding-bottom: 20px; }
+  body.authed .rail.menu-open .brand, body.authed .rail.menu-open .rail-foot { flex: none; }
+  /* The four core views already have tabs. */
+  body.authed .rail.menu-open #nav :is([data-view="dashboard"], [data-view="graph"], [data-view="incidents"], [data-view="alerts"]) { display: none; }
+  body.authed .rail.menu-open .rail-foot { gap: 0; }
+  body.authed .rail.menu-open .who { flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; min-height: 44px; padding: 0 2px 0 6px; }
+  body.authed .rail.menu-open #who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body.authed .rail.menu-open #logout { flex: none; }
+  body.authed .rail.menu-open #masked-pill { flex: none; }
+  body.authed .rail.menu-open .rail-foot .credit { min-height: 28px; padding-bottom: 2px; font-size: 10.5px; }
+  .sheet-scrim:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / .55); }
+
+  /* ---------- compact status strip ---------- */
+  html body.authed .strip { top: var(--gutter); margin-top: 0; flex-wrap: nowrap; align-items: center; min-height: 0; padding: 2px 4px; gap: 0; }
+  html body.authed .strip-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); flex: 1 1 auto; min-width: 0; }
+  html body.authed .strip-kpis > .tile { min-width: 0; padding: 3px 6px; }
+  html body.authed .strip-kpis .t-epm, html body.authed #strip > .tile, html body.authed .strip .clock { display: none; }
+  html body.authed .strip .tv { font-size: 18px; white-space: nowrap; }
+  html body.authed .strip .tl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+  /* Short labels so the numbers keep their meaning; the full words stay for screen readers. */
+  html body.authed .strip .tl:has(.tl-short) { font-size: 0; }
+  html body.authed .strip .tl-short { display: inline; font-size: 12px; }
+  html body.authed .strip.expanded .tl:has(.tl-short) { font-size: 12px; }
+  html body.authed .strip.expanded .tl-short { display: none; }
+  .strip-home { display: inline-flex; align-items: center; justify-content: center; flex: none; order: -1;
+    min-width: 40px; min-height: 44px; margin-right: 2px; }
+  @media (max-width: 360px) {
+    /* The dot carries the stream state at 320px; the words stay for screen readers. */
+    html body.authed .strip:not(.expanded) #k-live-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    html body.authed .strip:not(.expanded) .live { padding-inline: 8px; }
+  }
+  .strip-home .logo { width: 26px; height: 26px; fill: none; stroke: var(--ink); stroke-width: 1.4; }
+  html body.authed .strip-end { padding: 0 2px 0 4px; gap: 4px; }
+  .status-toggle { display: inline-flex; align-items: center; justify-content: center; flex: none; order: 9;
+    min-width: 44px; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--ink-2); }
+  .status-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+  .strip.expanded .status-toggle svg { transform: rotate(180deg); }
+  html body.authed .strip.expanded { flex-wrap: wrap; padding-bottom: 6px; }
+  html body.authed .strip.expanded .strip-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); flex-basis: calc(100% - 140px); }
+  html body.authed .strip.expanded .strip-kpis .t-epm { display: grid; }
+  html body.authed #strip.expanded > .tile { display: grid; flex: 1 1 40%; min-width: 0; padding: 4px 8px; }
+  html body.authed #strip.expanded > .t-story[hidden] { display: none; }
+  html body.authed .strip.expanded .clock { display: inline; }
+
+  /* The graph page used its own compact strip; the shared one replaces it. */
+  html body[data-view="graph"] .strip { overflow: visible; min-height: 0; }
+
+  /* ---------- graph filters open over the canvas, not above it ---------- */
+  .graph-workspace { position: relative; }
+  /* The key's backdrop-filter makes it the containing block and stacking context of the open body, so the key
+     itself sits above the canvas and the body's height is not a percentage of the 44px summary. */
+  .graph-key[open] { position: relative; z-index: 6; }
+  .graph-key[open] .graph-key-body { position: absolute; z-index: 6; left: 0; right: 0; top: 44px;
+    max-height: min(62dvh, 420px); overflow-y: auto; padding-top: 8px;
+    border-bottom: 1px solid var(--glass-border); border-radius: 0 0 var(--radius) var(--radius);
+    background: var(--glass-solid, #1c1c1ef2); }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+  body.authed .rail.menu-open { animation: sheet-up 200ms ease-out both; }
+  @keyframes sheet-up { from { transform: translateY(16px); opacity: 0; } }
+}

@@ -8,9 +8,11 @@
 // What it asserts per view: no horizontal page scroll, every visible input/select/textarea/button and
 // link has an accessible name (a small in-page audit, not axe), landmarks and aria-current are present,
 // tap targets are at least 44px tall on phones, and no JS errors. It is not a screen-reader audit.
+// A second server on SIEM_PORT+1 runs with SIEM_PUBLIC_DEMO=1 to cover the signed-out landing, the demo
+// entry, Back between the landing, the sign-in card and the console, and the phone tab bar's clearance.
 "use strict";
 const { chromium } = require("playwright-core");
-const { spawn } = require("child_process");
+const { spawn, execFileSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -25,9 +27,9 @@ const ok = (msg) => console.log(`  ok   ${msg}`);
 const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function startServer() {
+function startServer(port = PORT, extra = {}) {
   const dir = fs.mkdtempSync(path.join("/tmp", "watchpost-ui-"));
-  const env = { ...process.env, SIEM_PORT: PORT, SIEM_HOST: "127.0.0.1", SIEM_DB: path.join(dir, "ui.db"),
+  const env = { ...process.env, ...extra, SIEM_PORT: String(port), SIEM_HOST: "127.0.0.1", SIEM_DB: path.join(dir, "ui.db"),
     SIEM_ADMIN_PASSWORD: ADMIN_PW, SIEM_ANALYST_PASSWORD: "ui-check-analyst-pass-1", SIEM_VIEWER_PASSWORD: VIEWER_PW,
     SIEM_RATE_LIMIT: "0" };
   const proc = spawn("python3", ["main.py"], { cwd: path.join(__dirname, ".."), env, stdio: ["ignore", "ignore", "pipe"] });
@@ -36,9 +38,9 @@ function startServer() {
   return { proc, dir, stderr: () => stderr };
 }
 
-async function waitReady() {
+async function waitReady(base = BASE) {
   for (let i = 0; i < 100; i += 1) {
-    try { const r = await fetch(`${BASE}api/health`); if (r.status === 200 || r.status === 503) return; } catch { /* not up yet */ }
+    try { const r = await fetch(`${base}api/health`); if (r.status === 200 || r.status === 503) return; } catch { /* not up yet */ }
     await sleep(100);
   }
   throw new Error("server did not start");
@@ -258,11 +260,14 @@ function matrixGeometry(box) {
 }
 
 async function main() {
-  const server = startServer();
+  const server = startServer(PORT, { SIEM_PUBLIC_DEMO: "0" });
   console.log(`server pid ${server.proc.pid}, db ${server.dir}`);
   const browser = await chromium.launch({ executablePath: process.env.CHROME });
   try {
     await waitReady();
+    const overview = await (await fetch(BASE + "overview")).text();
+    check(overview.includes("Open the console") && !/running an attack right now|every value is synthetic|all data is synthetic/i.test(overview),
+      "private overview describes an empty installation accurately");
 
     // Login form (logged out), phones first.
     for (const width of [320, 390, 1440]) {
@@ -284,6 +289,21 @@ async function main() {
       await ctx.close();
     }
 
+    const privateViewer = await login(browser, "viewer", VIEWER_PW, 390);
+    try {
+      const { page } = privateViewer;
+      await page.reload();
+      await page.locator("body.authed #tab-more").click();
+      let entries = 0;
+      page.on("request", r => { if (r.method() === "POST" && r.url().endsWith("/api/auth/demo")) entries++; });
+      const availability = page.waitForResponse(r => r.request().method() === "GET" && r.url().endsWith("/api/auth/demo"));
+      await page.locator("#logout").click();
+      await page.locator("#login-form").waitFor();
+      check((await (await availability).json()).available === false && await page.locator("#landing-back").isHidden()
+        && new URL(page.url()).hash === "#signin" && entries === 0,
+        "private password sign-out after reload shows only password entry and creates no demo session");
+    } finally { await privateViewer.ctx.close(); }
+
     // Demo data, loaded through the Admin view like a person would.
     const admin = await login(browser, "admin", ADMIN_PW, 1440);
     await show(admin.page, "admin");
@@ -297,6 +317,7 @@ async function main() {
     await firstLoad.route("**/orbit.js", async (route) => { await orbitGate; await route.continue(); });
     const orbitRequested = firstLoad.waitForRequest("**/orbit.js");
     await firstLoad.goto(BASE, { waitUntil: "domcontentloaded" });
+    await firstLoad.getByRole("button", { name: "Map details" }).click();
     await orbitRequested;
     const flatMap = firstLoad.locator("#map svg.worldmap");
     await flatMap.waitFor({ state: "attached" });
@@ -359,12 +380,13 @@ async function main() {
       console.log(`\n== ${width}px, admin ==`);
       const { ctx, page, errors } = await login(browser, "admin", ADMIN_PW, width);
       if (width <= 400) {
-        check(await page.isHidden("#nav"), `${width}px nav folded behind the Menu button`);
-        await page.click("#nav-toggle");
-        check(await page.isVisible("#nav") && (await page.getAttribute("#nav-toggle", "aria-expanded")) === "true", "Menu opens the nav (aria-expanded=true)");
-        await page.click("#nav button[data-view=alerts]");
+        check(await page.isHidden("#nav"), `${width}px nav folded behind the tab bar's More button`);
+        await page.click("#tab-more");
+        check(await page.isVisible("#nav") && (await page.getAttribute("#tab-more", "aria-expanded")) === "true", "More opens the nav sheet (aria-expanded=true)");
+        check(await page.isHidden("#nav button[data-view=alerts]"), "the sheet leaves out the tab bar's views");
+        await page.click("#nav button[data-view=events]");
         await page.waitForTimeout(500);
-        check(await page.isHidden("#nav") && page.url().endsWith("#alerts"), "choosing a view closes the menu");
+        check(await page.isHidden("#nav") && page.url().endsWith("#events"), "choosing a view closes the sheet");
       }
       await checkGraphIncident(page, width, incidentId);
       if (width === 1440) await checkGraphIncident(page, width, incidentId, await ctx.newCDPSession(page));
@@ -433,8 +455,11 @@ async function main() {
       ];
       for (const [label, view, trigger] of dialogs) {
         await show(page, view);
-        if (width <= 400 && trigger === "#kbd-help") { await page.click("#nav-toggle"); }
-        await page.locator(trigger).first().click();
+        if (width <= 400 && trigger === "#kbd-help") {
+          await page.tap("#tab-more");
+          await page.tap(trigger);
+          check(await page.locator("#modal h2").textContent() === "Keyboard shortcuts", `${width}px tap opens shortcut help`);
+        } else await page.locator(trigger).first().click();
         await page.waitForSelector("#modal[open]");
         const box = await page.evaluate(() => { const r = document.querySelector("#modal").getBoundingClientRect(); return { l: r.left, r: r.right, w: innerWidth, label: document.querySelector("#modal").getAttribute("aria-labelledby") }; });
         check(box.l >= 0 && box.r <= box.w, `${width}px ${label} fits the screen (${Math.round(box.l)}..${Math.round(box.r)} of ${box.w})`);
@@ -638,9 +663,15 @@ async function main() {
       await show(page, "hunt");
       check(await page.locator("button:has-text('Promote to detection…')").count() === 0, "viewer: no promote button on saved searches");
       check(await page.locator("#masked-pill").count() === 0, "viewer: no Masked view pill while viewer_masking is off (the default)");
+      await page.goto(BASE + "#account");
+      await page.reload();
+      await page.getByRole("heading", { name: "Your sessions" }).waitFor();
+      check(await page.getByRole("heading", { name: "Two-factor sign-in" }).isVisible(),
+        "password viewer retains account security on direct entry");
       check(!errors.length, `viewer: no JS errors${errors.length ? `: ${errors.join(" | ")}` : ""}`);
       await ctx.close();
     }
+    await checkPublicDemo(browser);
   } finally {
     await browser.close();
     server.proc.kill("SIGTERM");  // our own server only, by PID
@@ -648,6 +679,259 @@ async function main() {
   }
   console.log(`\n${failures.length ? `UI CHECK FAILED (${failures.length})` : "UI CHECK OK"}`);
   process.exit(failures.length ? 1 : 0);
+}
+
+// Exercise the actual saved-view controls against a mix of critical and medium routes.
+async function checkSavedMap(browser, base, width, height) {
+  const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce", hasTouch: width === 390 });
+  try {
+    await ctx.addInitScript(() => Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 2 }));
+    await ctx.request.post(base + "api/auth/login", { data: { username: "admin", password: ADMIN_PW } });
+    const snapshot = await (await ctx.request.get(base + "api/dashboard/investigation")).json();
+    const critical = snapshot.arcs.filter(a => a.severity === "critical");
+    check(critical.length === 2 && snapshot.arcs.length === 6, `${width}px fixture has two critical and four other routes`);
+    const page = await ctx.newPage();
+    await page.goto(base + "#dashboard");
+    const stage = page.locator(".investigation-stage");
+    const status = page.locator(".combined-tools [role=status]");
+    const incident = page.locator(".combined-tools a[href^='#incidents/']");
+    async function expectRoutes(arcs, step) {
+      const names = arcs.map(a => a.city).sort();
+      await page.waitForFunction(n => document.querySelector(".combined-tools [role=status]")?.textContent.startsWith(n + " routes ·"), arcs.length);
+      const drawn = await stage.locator(".stage-flat .mk").evaluateAll(marks => marks.map(m => m.dataset.city).sort());
+      check(JSON.stringify(drawn) === JSON.stringify(names) && await stage.locator("g.arcs path").count() === arcs.length,
+        `${width}px ${step} shows ${names.join(", ")} and counts ${arcs.length} routes`);
+    }
+    const picker = page.getByRole("combobox", { name: "Saved dashboard view" });
+    const apply = async value => {
+      await picker.selectOption(value);
+      await page.getByRole("button", { name: "Apply", exact: true }).click();
+    };
+    await expectRoutes(snapshot.arcs, "Default");
+    const labels = page.locator('.investigation-stage[data-render="flat"] .stage-flat .mk text');
+    const clipped = await labels.evaluateAll(nodes => nodes.filter(n => {
+      const r = n.getBoundingClientRect(), svg = n.ownerSVGElement.getBoundingClientRect();
+      const box = n.closest(".investigation-stage").getBoundingClientRect();
+      return r.left < Math.max(svg.left, box.left) - 1 || r.right > Math.min(svg.right, box.right) + 1 ||
+        r.top < Math.max(svg.top, box.top) - 1 || r.bottom > Math.min(svg.bottom, box.bottom) + 1;
+    }).map(n => n.textContent));
+    check(await labels.count() === snapshot.arcs.length && !clipped.length, `${width}px flat city labels fit the drawing area (${clipped.join(", ") || "all fit"})`);
+    await stage.scrollIntoViewIfNeeded();
+    const boxes = await labels.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()));
+    const overlap = boxes.some((a, i) => boxes.slice(i + 1).some(b =>
+      a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom));
+    check(!overlap, `${width}px flat city labels are separated`);
+    if (process.env.UI_SCREENSHOTS) await stage.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `flat-${width}.png`) });
+    for (const arc of snapshot.arcs) {
+      const label = stage.locator(".stage-flat").getByText(arc.city, { exact: true });
+      const box = await label.boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      if (width === 390) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
+      const linkMatches = arc.incident == null ? await incident.isHidden() :
+        await incident.isVisible() && await incident.getAttribute("href") === `#incidents/${arc.incident}`;
+      check(await status.textContent() === arc.city && linkMatches,
+        `${width}px pressing ${arc.city} selects its city and incident (${arc.incident ?? "none"})`);
+    }
+    const medium = snapshot.arcs.find(a => a.severity === "medium" && a.incident != null);
+    await stage.locator(`.mk[data-city="${medium.city}"] circle.core`).click();
+    check(await incident.getAttribute("href") === `#incidents/${medium.incident}`, `${width}px selected medium city opens its incident`);
+    await page.getByText("Save a view", { exact: true }).click();
+    await page.locator(".view-save-form [name=name]").fill(`Critical only ${width}`);
+    await page.locator(".view-save-form [name=filter]").selectOption("critical");
+    await page.getByRole("button", { name: "Save new" }).click();
+    await expectRoutes(critical, "saved view");
+    const saved = await picker.inputValue();
+    check(await incident.isHidden(), `${width}px saving clears the excluded city and incident link`);
+    await stage.getByRole("button", { name: "Enable 3D" }).click();
+    await page.locator('.investigation-stage[data-render="globe"] canvas.orbit-surface').waitFor();
+    await apply("");
+    await expectRoutes(snapshot.arcs, "globe Default");
+    await apply(saved);
+    await expectRoutes(critical, "applied globe view");
+    await Promise.all([page.waitForResponse("**/api/dashboard/investigation"), page.evaluate(() => Live.refreshSummary())]);
+    await page.waitForFunction(() => !Dash.mapView.fetching);
+    await expectRoutes(critical, "refreshed globe view");
+    if (process.env.UI_SCREENSHOTS) await page.locator("#p-map").screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `critical-globe-${width}.png`) });
+    const ids = new Set(critical.map(a => a.incident).filter(id => id != null));
+    const seen = new Set();
+    for (const _ of ids) {
+      await page.getByRole("button", { name: "Next incident" }).click();
+      const city = await status.textContent();
+      const arc = critical.find(a => a.city === city);
+      const href = await incident.getAttribute("href");
+      if (arc && href === `#incidents/${arc.incident}`) seen.add(arc.incident);
+    }
+    check(ids.size > 0 && seen.size === ids.size, `${width}px filtered globe cycles only through incidents linked to visible routes`);
+    await page.getByRole("button", { name: "Map details" }).click();
+    await page.getByRole("button", { name: "2D", exact: true }).click();
+    const details = await page.locator("#map .mk").evaluateAll(rows => rows.map(row => row.dataset.city).sort());
+    check(JSON.stringify(details) === JSON.stringify(critical.map(a => a.city).sort()), `${width}px Map details agrees with the saved view`);
+    await page.getByRole("button", { name: "Combined view" }).click();
+    await expectRoutes(critical, "reopened combined view");
+    await apply("");
+    await expectRoutes(snapshot.arcs, "restored Default");
+  } finally { await ctx.close(); }
+}
+
+// The signed-out front door (SIEM_PUBLIC_DEMO=1): a visitor lands straight in the read-only console, the
+// Watchpost wordmark opens the overview page, and sign out reaches the operator card.
+async function checkPublicDemo(browser) {
+  const port = Number(PORT) + 1;
+  const base = `http://127.0.0.1:${port}/`;
+  const demo = startServer(port, { SIEM_PUBLIC_DEMO: "1" });
+  try {
+    await waitReady(base);
+    const seed = await browser.newContext();
+    try {
+      const login = await seed.request.post(base + "api/auth/login", { data: { username: "admin", password: ADMIN_PW } });
+      const loaded = await seed.request.post(base + "api/demo/load", {
+        headers: { "X-CSRF-Token": (await login.json()).csrf_token }, data: {},
+      });
+      if (!loaded.ok()) throw Error(`Demo fixture failed (${loaded.status()})`);
+    } finally { await seed.close(); }
+    execFileSync("python3", ["-c", [
+      "import sqlite3, sys",
+      "with sqlite3.connect(sys.argv[1]) as db:",
+      "    db.execute(\"UPDATE alerts SET severity='medium'\")",
+      "    db.execute(\"UPDATE events SET severity=CASE WHEN src_ip LIKE '192.0.2.%' THEN 'critical' ELSE 'medium' END\")",
+    ].join("\n"), path.join(demo.dir, "ui.db")]);
+    for (const [width, height] of [[390, 844], [1280, 900], [2560, 1440]]) await checkSavedMap(browser, base, width, height);
+    for (const width of [320, 390, 1280, 1440, 2560]) {
+      console.log(`\n== ${width}px, public demo landing ==`);
+      const height = width === 320 ? 568 : width === 390 ? 844 : width === 2560 ? 1440 : 900;
+      const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: width < 761 });
+      const page = await ctx.newPage();
+      const errors = [];
+      let demoPosts = 0;
+      page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+      page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/api/auth/demo")) demoPosts += 1; });
+      await page.goto(base);
+      await page.waitForSelector("body.authed");
+      await page.waitForTimeout(800);
+      await auditView(page, "console", width);
+      check(page.url().endsWith("#dashboard") && (await page.textContent("#who-name")).includes("read-only"),
+        `${width}px a signed-out visit lands straight inside the read-only console`);
+      check(demoPosts === 1, `${width}px one password-free demo session is opened (${demoPosts})`);
+
+      const combined = page.locator(".combined-view");
+      await combined.locator('.investigation-stage[data-render="globe"] canvas.orbit-surface').waitFor();
+      await page.waitForFunction(() => {
+        const canvas = document.querySelector(".stage-halo");
+        if (!canvas?.width || !canvas.height) return false;
+        const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+        return pixels.some((value, index) => index % 4 === 3 && value > 100);
+      });
+      check(await combined.getByRole("link", { name: "Open full graph" }).isVisible(),
+        `${width}px populated dashboard draws graph nodes with the globe and exposes the full graph`);
+      if (process.env.UI_SCREENSHOTS) {
+        await page.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `dashboard-${width}.png`) });
+      }
+      const expectedSurface = { 390: [372, 332], 1280: [598, 456], 2560: [1327, 646] }[width];
+      if (expectedSurface) {
+        const surface = await combined.locator(".investigation-stage").boundingBox();
+        const canvas = await combined.locator(".stage-halo").boundingBox();
+        // Allow font and scrollbar differences while catching collapsed or viewport-sized maps.
+        check(surface && canvas && Math.abs(surface.width - expectedSurface[0]) <= expectedSurface[0] * .1
+          && Math.abs(surface.height - expectedSurface[1]) <= expectedSurface[1] * .1
+          && Math.abs(surface.width - canvas.width) < 2 && Math.abs(surface.height - canvas.height) < 2,
+          `${width}px map canvas fills its ${Math.round(surface.width)} × ${Math.round(surface.height)} surface`);
+        await show(page, "alerts");
+        await page.locator(".active-incidents summary").click();
+        const chips = page.locator(".active-incidents .pill.stage");
+        await chips.first().waitFor();
+        const sizes = await chips.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
+        check(sizes.every(size => size >= 20 && size <= 22),
+          `${width}px all ${sizes.length} populated kill-chain badges retain their 21px line height`);
+        await show(page, "dashboard");
+      }
+      const snapshot = await (await page.request.get(base + "api/dashboard/investigation")).json();
+      const incidents = snapshot.graph.nodes.filter(node => node.type === "incident");
+      const nextIncident = combined.getByRole("button", { name: "Next incident" });
+      const incidentLink = combined.getByRole("link", { name: /Incident #/ });
+      let linked = false;
+      for (const _ of incidents) {
+        await nextIncident.click();
+        const city = await combined.getByRole("status").textContent();
+        const href = await incidentLink.getAttribute("href");
+        linked = snapshot.arcs.some(arc => arc.city === city && href === `#incidents/${arc.incident}`);
+        if (linked) break;
+      }
+      check(linked, `${width}px selected city links to its incident in the investigation graph`);
+      const incidentHash = await incidentLink.getAttribute("href");
+      await incidentLink.click();
+      await page.waitForURL(url => url.hash === incidentHash);
+      await page.locator("#view tr.clickable").first().click();
+      const backToIncident = page.locator("#view p > a").filter({ hasText: /^← Incident #/ });
+      await backToIncident.waitFor();
+      check(await backToIncident.getAttribute("href") === incidentHash, `${width}px alert links back to the selected incident`);
+      await backToIncident.click();
+      await page.waitForURL(url => url.hash === incidentHash);
+      await page.getByRole("link", { name: "← Dashboard", exact: true }).click();
+      check(new URL(page.url()).hash === "#dashboard", `${width}px the second Back link returns to Dashboard`);
+      await combined.getByRole("link", { name: "Open full graph" }).click();
+      await page.locator(".graph-stage canvas").first().waitFor();
+      await page.goto("about:blank");
+      await page.goto(base + "#account");
+      await page.waitForURL("**/#dashboard");
+      check(demoPosts === 1, `${width}px existing demo session returns from Account without a new session`);
+      if (width === 2560) {
+        for (const resized of [768, 1920, 3440, 3840]) {
+          await page.setViewportSize({ width: resized, height });
+          await combined.getByRole("link", { name: "Open full graph" }).waitFor();
+          await auditView(page, "resized dashboard", resized);
+        }
+        await page.setViewportSize({ width, height });
+      }
+
+      // The overview link and the Powered by Artery credit live on the console chrome (the More sheet on phones).
+      const chrome = await page.evaluate(() => ({
+        about: document.querySelector(".rail-about")?.getAttribute("href") || null,
+        credit: document.querySelector(".rail-foot .credit")?.getAttribute("href") || null,
+      }));
+      check(chrome.about === "/overview", `${width}px the Watchpost wordmark links to the overview page`);
+      check(/arterysystems\.com/.test(chrome.credit || ""), `${width}px Powered by Artery is in the console footer`);
+
+      if (width <= 400) {
+        const pad = await page.evaluate(() => ({ pad: parseFloat(getComputedStyle(document.querySelector("#main")).paddingBottom),
+          bar: document.querySelector("#tabbar").getBoundingClientRect().height }));
+        check(pad.pad >= pad.bar, `${width}px main clears the tab bar (padding ${pad.pad} >= ${pad.bar})`);
+        check(await page.isVisible("#strip .strip-home"), `${width}px the status strip carries the Watchpost logo`);
+      }
+
+      if (width <= 400) {
+        const more = page.locator("#tab-more");
+        await more.click();
+        if (process.env.UI_SCREENSHOTS) {
+          await page.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `more-${width}.png`), animations: "disabled" });
+        }
+        check(await page.evaluate(() => document.activeElement.matches("#nav button") && document.activeElement.checkVisibility()),
+          `${width}px More focuses a visible tool`);
+        await page.locator('#tabbar button[data-view="dashboard"]').click();
+        check(await more.getAttribute("aria-expanded") === "false" && !await page.locator("#main").evaluate(node => node.inert),
+          `${width}px tapping the current tab closes More and restores the dashboard`);
+        await more.click();
+      }
+      // Sign out opens the operator sign-in card; Back returns to the live console with a fresh demo session.
+      await page.click("#logout");
+      await page.waitForSelector("#login-view:not([hidden])");
+      check(page.url().endsWith("#signin"), `${width}px sign out opens the operator sign-in card`);
+      await page.click("#landing-back");
+      await page.waitForSelector("body.authed");
+      check(demoPosts === 2, `${width}px returning to the live view opens a fresh demo session (${demoPosts})`);
+
+      // The website-style overview page resolves.
+      await page.goto(`${base}overview`);
+      await page.waitForSelector("main#main");
+      check((await page.title()).includes("Watchpost"), `${width}px /overview resolves`);
+
+      check(!errors.length, `${width}px no JS errors${errors.length ? `: ${errors.join(" | ")}` : ""}`);
+      await ctx.close();
+    }
+  } finally {
+    demo.proc.kill("SIGTERM");
+    fs.rmSync(demo.dir, { recursive: true, force: true });
+  }
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

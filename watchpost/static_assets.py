@@ -4,7 +4,7 @@ import hashlib
 from functools import lru_cache
 
 # Preserve the cascade from the individual source sheets.
-CONSOLE_STYLES = ("style.css", "views.css", "glass.css", "orbit.css", "declutter.css", "graph.css")
+CONSOLE_STYLES = ("style.css", "views.css", "glass.css", "orbit.css", "landing.css", "nav.css", "declutter.css", "graph.css")
 
 
 def public_file(root, name):

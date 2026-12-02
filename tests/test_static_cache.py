@@ -71,7 +71,7 @@ class StaticCacheTests(ServerTestCase):
             self.assertIn(status, (404, 410))
 
     def test_console_styles_preserve_cascade_as_one_encoded_response(self):
-        sheets = ("style.css", "views.css", "glass.css", "orbit.css", "declutter.css", "graph.css")
+        sheets = ("style.css", "views.css", "glass.css", "orbit.css", "landing.css", "nav.css", "declutter.css", "graph.css")
         expected = b"\n".join((STATIC_DIR / name).read_bytes() for name in sheets)
         status, body, headers = self._open("/console.css", headers={"Accept-Encoding": "br, gzip"})
         self.assertEqual(status, 200)

@@ -517,6 +517,7 @@ ADDED_COLUMNS = [
     # 8.0: a non-secret session id (for listing and revoking) and when the session was last used.
     ("sessions", "sid", "TEXT"),
     ("sessions", "last_seen_at", "TEXT"),
+    ("sessions", "public_demo", "INTEGER NOT NULL DEFAULT 0"),
     # 13.0: least-privilege bearer tokens. Existing ingest tokens retain their original behavior.
     ("api_tokens", "role", "TEXT NOT NULL DEFAULT 'analyst'"),
     ("api_tokens", "capabilities", "TEXT NOT NULL DEFAULT '[\"ingest\"]'"),

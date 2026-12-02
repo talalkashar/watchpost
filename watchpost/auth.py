@@ -275,20 +275,49 @@ def _consume_slot(conn, user_id, attempt, challenge=None):
                         " AND challenge IS ? AND expires_at > ?", (user_id, attempt, challenge, now_iso())).rowcount
 
 
-def _start_session(conn, user, ttl_seconds, detail=None):
-    conn.execute("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?", (user["id"],))
+def _start_session(conn, user, ttl_seconds, detail=None, *, public_demo=False):
+    if not public_demo:
+        conn.execute("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?", (user["id"],))
     token = secrets.token_urlsafe(32)
     csrf = secrets.token_urlsafe(24)
     created = now_iso()
     conn.execute(
-        "INSERT INTO sessions(token_hash, user_id, csrf_token, created_at, expires_at, sid, last_seen_at)"
-        " VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO sessions(token_hash, user_id, csrf_token, created_at, expires_at, sid, last_seen_at, public_demo)"
+        " VALUES (?,?,?,?,?,?,?,?)",
         (sha256(token), user["id"], csrf, created, iso(utcnow() + timedelta(seconds=ttl_seconds)),
-         secrets.token_hex(8), created),
+         secrets.token_hex(8), created, public_demo),
     )
     conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now_iso(),))
     audit(conn, user["username"], "login", None, detail)
     return token, csrf, {"username": user["username"], "role": user["role"]}
+
+
+DEMO_SESSION_MAX_SECONDS = 7200
+
+
+def _demo_viewer(user):
+    return (user is not None and user["username"] == "viewer" and user["role"] == "viewer"
+            and not user["disabled"] and not user["totp_secret"])
+
+
+def demo_viewer(conn):
+    user = conn.execute("SELECT * FROM users WHERE username = 'viewer'").fetchone()
+    return user if _demo_viewer(user) else None
+
+
+def demo_session(conn, ttl_seconds):
+    """A password-free session for the public read-only `viewer` account (SIEM_PUBLIC_DEMO=1).
+
+    Only the account named `viewer` with the viewer role, enabled and without MFA qualifies; anything
+    else is a 404, as if the route did not exist. The password path and its failure counter are not
+    touched, so strangers mistyping the published viewer password cannot lock this door.
+    """
+    with transaction(conn):
+        user = demo_viewer(conn)
+        if user is None:
+            raise AuthError("not found", 404)
+        return _start_session(conn, user, min(ttl_seconds, DEMO_SESSION_MAX_SECONDS), {"via": "public_demo"},
+                              public_demo=True)
 
 
 # Same cap as create-user. A longer value is never passed to PBKDF2.
@@ -454,22 +483,28 @@ def logout(conn, token):
     conn.execute("DELETE FROM sessions WHERE token_hash = ?", (sha256(token),))
 
 
-def session_user(conn, token):
+def session_user(conn, token, *, public_demo=False):
     if not token:
         return None
     row = conn.execute(
-        "SELECT u.username, u.role, u.disabled, s.csrf_token, s.expires_at, s.sid, s.last_seen_at FROM sessions s"
+        "SELECT u.username, u.role, u.disabled, u.totp_secret, s.csrf_token, s.expires_at, s.sid,"
+        " s.last_seen_at, s.public_demo FROM sessions s"
         " JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
         (sha256(token),),
     ).fetchone()
     if row is None or row["disabled"] or parse_iso(row["expires_at"]) < utcnow():
         return None
+    if row["public_demo"] and not (public_demo and _demo_viewer(row)):
+        return None
     now = utcnow()
     if not row["last_seen_at"] or \
             (now - parse_iso(row["last_seen_at"])).total_seconds() >= SESSION_SEEN_INTERVAL_SECONDS:
         conn.execute("UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?", (iso(now), sha256(token)))
-    return {"username": row["username"], "role": row["role"], "csrf": row["csrf_token"], "via": "session",
+    user = {"username": row["username"], "role": row["role"], "csrf": row["csrf_token"], "via": "session",
             "sid": row["sid"]}
+    if row["public_demo"]:
+        user["public_demo"] = True
+    return user
 
 
 # --- TOTP enrollment ------------------------------------------------------------------------

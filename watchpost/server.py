@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, unquote_plus, urlparse
 
 from . import (__version__, assets, attack, auth, case_record, dashboard_views, ecs, engine, entities, geo, graph, hunt, improve, incidents,
-               masking, playbooks, portability, queries, report, retention, search_rules, sigma, simulate, sources, static_assets, storyline, stream,
+               masking, playbooks, portability, public, queries, report, retention, search_rules, sigma, simulate, sources, static_assets, storyline, stream,
                threat_intel, triage)
 from . import backtest as backtest_mod
 from .ratelimit import TokenBucketLimiter
@@ -139,6 +139,10 @@ class App:
             # cheap thing to repeat and get the tight bucket; rule proposals and approvals get their own.
             self.backtest_limiter = TokenBucketLimiter(BACKTEST_BURST, BACKTEST_PER_MINUTE)
             self.change_backtest_limiter = TokenBucketLimiter(CHANGE_BACKTEST_BURST, BACKTEST_PER_MINUTE)
+        # The password-free demo door gets its own per-IP bucket sized like the login one (10 a minute by
+        # default), and it stays on even when the general rate limits are off.
+        self.demo_limiter = (TokenBucketLimiter(config.login_rate_burst, config.login_rate_per_minute)
+                             if config.public_demo else None)
         self.health_snapshot = HealthSnapshot(self.conn, config.db_path)
         self.storyline = storyline.Runner(self.conn)
 
@@ -196,6 +200,32 @@ def login_mfa(req):
     return _masked_flag(req.conn, user, {"user": user, "csrf_token": csrf})
 
 
+@route("GET", "/api/auth/demo", role="public")
+def demo_availability(req):
+    return {"available": req.app.config.public_demo and auth.demo_viewer(req.conn) is not None}
+
+
+@route("POST", "/api/auth/demo", role="public", csrf=False)
+def login_demo(req):
+    """Enter the public live demo as the read-only viewer, without a password. Off unless SIEM_PUBLIC_DEMO=1."""
+    if not req.app.config.public_demo:
+        raise ApiError(404, "not found")
+    allowed, retry_after = req.app.demo_limiter.allow(req._client_ip())
+    if not allowed:
+        raise ApiError(429, f"too many demo sessions; retry in {retry_after} s")
+    token, csrf, user = auth.demo_session(req.conn, req.app.config.session_ttl_seconds)
+    req.set_cookie = token
+    return _masked_flag(req.conn, user, {"user": user, "csrf_token": csrf, "demo_session": True})
+
+
+@route("GET", "/api/public/pulse", role="public")
+def public_pulse(req):
+    """Aggregates for the signed-out live landing: counts, synthetic cities, rule ids. Off unless SIEM_PUBLIC_DEMO=1."""
+    if not req.app.config.public_demo:
+        raise ApiError(404, "not found")
+    return public.pulse(req.conn, req.app.config, req.app.storyline.snapshot().get("running", False))
+
+
 def _masked_flag(conn, user, payload):
     """Tell a viewer that masking is on (the UI shows a "Masked view" pill). Other responses are unchanged."""
     if user.get("role") == "viewer" and masking.enabled(conn):
@@ -213,15 +243,23 @@ def logout(req):
 @route("GET", "/api/auth/me")
 def me(req):
     payload = {"user": {"username": req.user["username"], "role": req.user["role"]}}
+    if req.user.get("public_demo"):
+        payload["demo_session"] = True
     if "csrf" in req.user:
         payload["csrf_token"] = req.user["csrf"]
     return _masked_flag(req.conn, req.user, payload)
 
 
-# Account security: TOTP enrollment and sessions. The viewer can read its own status and sessions only.
+# Account security belongs to authenticated operators, including password-signed-in viewers.
+
+def _require_personal_account(req):
+    if req.user.get("public_demo"):
+        raise ApiError(403, "account security is unavailable in the public demo")
+
 
 @route("GET", "/api/auth/mfa/status")
 def mfa_status(req):
+    _require_personal_account(req)
     return auth.mfa_status(req.conn, req.user["username"])
 
 
@@ -242,6 +280,7 @@ def mfa_disable(req):
 
 @route("GET", "/api/auth/sessions")
 def my_sessions(req):
+    _require_personal_account(req)
     rows, omitted = auth.list_sessions(
         req.conn, req.user["username"], req.user.get("sid"))
     _set_omitted(req, omitted)
@@ -850,6 +889,12 @@ def dashboard(req):
     return {**queries.dashboard(req.conn),
             "risky_entities": ranked["entities"],
             "risky_entities_omitted": ranked["entities_omitted"]}
+
+
+@route("GET", "/api/dashboard/investigation")
+def dashboard_investigation(req):
+    pulse = public.pulse(req.conn, req.app.config, req.app.storyline.snapshot().get("running", False))
+    return {key: pulse[key] for key in ("arcs", "hq", "graph")}
 
 
 @route("GET", "/api/graph")
@@ -1590,7 +1635,8 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(result, Download):
                 headers["Content-Disposition"] = f'attachment; filename="{result.filename}"'
                 return self._send(self.status, self._download_body(result), result.content_type, headers)
-            if self.masker is not None:
+            # The investigation summary uses the public pulse schema, which contains no identity fields.
+            if self.masker is not None and fn is not dashboard_investigation:
                 result = graph.mask_snapshot(result, self.masker) if fn is investigation_graph else self.masker.mask(result)
             self._send(self.status, result, extra_headers=headers)
         except ApiError as exc:
@@ -1657,7 +1703,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.user["role"] == "viewer" and self.command != "GET":
                 raise ApiError(403, "viewer tokens are read-only")
             return  # bearer tokens are not sent automatically by browsers, so no CSRF risk
-        self.user = auth.session_user(self.conn, self.session_token)
+        self.user = auth.session_user(self.conn, self.session_token, public_demo=self.app.config.public_demo)
         if self.user is None:
             raise ApiError(401, "authentication required")
         minimum = "analyst" if role == "ingest" else role
@@ -1739,6 +1785,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(405, {"error": "method not allowed"},
                               extra_headers=self._unread_body_headers({"Cache-Control": "no-store"}))
         name = "index.html" if path in ("", "/") else path.lstrip("/")
+        if path == "/overview":  # the website-style explainer page for Watchpost itself
+            name = "overview.html"
         if name == "sitemap.xml":
             return self._send(410, b"gone", "text/plain", {"Cache-Control": "no-store"})
         names = static_assets.CONSOLE_STYLES if path == "/console.css" else (name,)

@@ -42,8 +42,7 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <aside class="rail" id="rail" hidden>
     <div class="brand">
-      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>
-      <div><b>Watchpost</b><small>SOC console</small></div>
+      <a class="brand-home" href="#dashboard"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg><div><b>Watchpost</b><small>SOC console</small></div></a>
       <button type="button" id="nav-toggle" class="ghost nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
     </div>
     <nav id="nav" aria-label="Views">
@@ -67,7 +66,7 @@
       <div class="nav-set" role="group" aria-labelledby="nav-g-operate">
       <p class="nav-group" id="nav-g-operate">Operate</p>
       <button data-view="health"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-4 3 8 2-4h4"/></svg>Health</button>
-      <button data-view="account" data-role="analyst"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>Account</button>
+      <button data-view="account"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>Account</button>
       <button data-view="admin" data-role="admin"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15M3 3l1.8 1.8M11.2 11.2 13 13M3 13l1.8-1.8M11.2 4.8 13 3"/></svg>Admin</button>
       </div>
     </nav>
@@ -77,16 +76,21 @@
         <button type="button" id="kbd-help" class="ghost" aria-keyshortcuts="?">Keyboard shortcuts <kbd>?</kbd></button>
         <button id="logout" class="ghost">Sign out</button>
       </div>
-      <a class="credit" href="https://www.arterysystems.com/?utm_source=watchpost-nxxu.onrender.com&amp;utm_medium=referral&amp;utm_campaign=powered-by">Powered by Artery Systems</a>
+      <a class="rail-about" href="/overview" title="What Watchpost is"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg><span>Watchpost</span></a>
+      <a class="credit" href="https://www.arterysystems.com/?utm_source=watchpost-nxxu.onrender.com&amp;utm_medium=referral&amp;utm_campaign=powered-by">Powered by Artery</a>
     </div>
   </aside>
+  <nav id="tabbar" class="tabbar" aria-label="Primary" hidden></nav>
+  <div id="sheet-scrim" class="sheet-scrim" hidden></div>
 
   <header class="strip" id="strip" aria-label="Status" hidden>
+    <a class="brand-home strip-home" href="#dashboard" aria-label="Watchpost home"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></a>
+    <button type="button" id="status-toggle" class="status-toggle" aria-expanded="false" aria-controls="strip" aria-label="Status details"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
     <div class="strip-kpis">
       <div class="tile t-epm"><span class="tl">Events / min</span><span class="tv" id="k-epm">0</span><span class="spark" id="k-epm-spark"></span></div>
-      <div class="tile"><span class="tl">Open alerts</span><span class="tv skel" id="k-open" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
-      <div class="tile t-crit"><span class="tl">Critical</span><span class="tv skel" id="k-crit" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
-      <div class="tile"><span class="tl">Incidents</span><span class="tv skel" id="k-inc" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
+      <div class="tile"><span class="tl">Open alerts<span class="tl-short" aria-hidden="true">Open</span></span><span class="tv skel" id="k-open" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
+      <div class="tile t-crit"><span class="tl">Critical<span class="tl-short" aria-hidden="true">Crit</span></span><span class="tv skel" id="k-crit" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
+      <div class="tile"><span class="tl">Incidents<span class="tl-short" aria-hidden="true">Inc</span></span><span class="tv skel" id="k-inc" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
     </div>
     <div class="tile"><span class="tl">Stored</span><span class="tv skel" id="k-events" aria-busy="true"><span class="skel-bar" aria-hidden="true"></span><span class="sr-only">Loading</span></span></div>
     <div class="tile t-health"><span class="tl">Health</span><span class="checks" id="k-health"></span></div>
@@ -101,6 +105,7 @@
 
   <main id="main" tabindex="-1">
     <section id="login-view" class="login" aria-labelledby="sign-in-heading">
+      <button type="button" id="landing-back" class="ghost landing-back" hidden>← Back to live view</button>
       <div class="login-brand">
         <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>
         <b>Watchpost</b>
@@ -115,7 +120,7 @@
       <footer class="login-footer">
         <p>All data is synthetic.</p>
         <p><a href="https://github.com/talalkashar/watchpost#quick-start">Run Watchpost locally</a></p>
-        <a class="credit" href="https://www.arterysystems.com/?utm_source=watchpost-nxxu.onrender.com&amp;utm_medium=referral&amp;utm_campaign=powered-by">Powered by Artery Systems</a>
+        <a class="credit" href="https://www.arterysystems.com/?utm_source=watchpost-nxxu.onrender.com&amp;utm_medium=referral&amp;utm_campaign=powered-by">Powered by Artery</a>
       </footer>
     </section>
     <div id="view"></div>

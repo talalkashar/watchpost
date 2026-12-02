@@ -19,7 +19,7 @@ from watchpost.db import connect, init_schema
 # string is still an empty entity, which is 200.
 GROUP_SAMPLES = ["203.0.113.1", "1", "brute_force_ip", "login_lockout_threshold", "md", "0123456789abcdef", "2026-01-01"]
 # Non-GET routes a viewer may call.
-VIEWER_POSTS = {"/api/auth/login", "/api/auth/mfa", "/api/auth/logout"}  # login steps are public
+VIEWER_POSTS = {"/api/auth/login", "/api/auth/mfa", "/api/auth/logout", "/api/auth/demo"}  # login steps are public
 
 
 def sample_path(pattern):
@@ -36,6 +36,9 @@ def sample_path(pattern):
 
 
 class ViewerAccessTests(ServerTestCase):
+    def config_overrides(self):
+        return {"public_demo": True}  # the route sweeps also cover the public landing's two routes
+
     def setUp(self):
         super().setUp()
         self.assertEqual(self.client("admin").post("/api/demo/load")[0], 200)
