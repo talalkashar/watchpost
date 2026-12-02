@@ -4,6 +4,7 @@
 // charts are SVG strings from charts.js/map.js with every text value escaped.
 
 const state = { user: null, csrf: null, view: "dashboard", viewId: null, keys: null, restore: null, focusSearch: false };
+const detailTrail = [];
 const ROLE_RANK = { viewer: 1, analyst: 2, admin: 3 };
 const can = (role) => state.user && ROLE_RANK[state.user.role] >= ROLE_RANK[role];
 
@@ -212,7 +213,7 @@ function showLogin() {
   graphModule?.unmount();
   viewRevision++;
   state.focusSearch = false;
-  state.user = null; state.csrf = null; state.here = null; state.from = null;
+  state.user = null; state.csrf = null; detailTrail.length = 0;
   document.title = consoleTitle(false);
   Live.stop();
   document.body.classList.remove("authed");
@@ -476,13 +477,14 @@ const navLabel = (view) => $(`#nav button[data-view="${view}"]`)?.textContent.tr
 
 // Detail pages link back to where the analyst came from ("← Graph"), or to their list.
 function backLink(fallbackHash, fallbackLabel) {
-  const from = state.from || "";
+  const from = detailTrail.at(-2) || "";
   const [view, id] = from.slice(1).split("/");
   let label = "";
   if (from && from !== location.hash) {
     if (view === "incidents" && id) label = `Incident #${id}`;
     else if (view === "alerts" && id) label = `Alert #${id}`;
-    else if (view !== "entity" && view !== state.view) label = navLabel(view);
+    else if (view === "entity") label = "Entity";
+    else if (view !== state.view) label = navLabel(view);
   }
   return label ? el("a", { href: from }, `← ${label}`) : el("a", { href: fallbackHash }, fallbackLabel);
 }
@@ -505,11 +507,13 @@ function route() {
   viewRevision++;
   if (view !== "hunt" || id) state.focusSearch = false;  // / requests focus on the plain Hunt route
   const here = `#${[view, id, ...rest].filter((p) => p !== undefined).join("/")}`;
-  if (state.here && state.here !== here) {
-    state.from = state.here;
-    window.scrollTo(0, 0);  // a new page starts at its top
+  if (detailTrail.at(-1) !== here) {
+    if (detailTrail.length) window.scrollTo(0, 0);
+    const ancestor = detailTrail.indexOf(here);
+    if (ancestor >= 0) detailTrail.length = ancestor + 1;
+    else if (id && ["incidents", "alerts", "entity"].includes(view)) detailTrail.push(here);
+    else detailTrail.splice(0, detailTrail.length, here);
   }
-  state.here = here;
   state.view = view;
   state.viewId = id;
   document.body.dataset.view = view;

@@ -295,6 +295,11 @@ def _start_session(conn, user, ttl_seconds, detail=None, *, public_demo=False):
 DEMO_SESSION_MAX_SECONDS = 7200
 
 
+def _demo_viewer(user):
+    return (user is not None and user["username"] == "viewer" and user["role"] == "viewer"
+            and not user["disabled"] and not user["totp_secret"])
+
+
 def demo_session(conn, ttl_seconds):
     """A password-free session for the public read-only `viewer` account (SIEM_PUBLIC_DEMO=1).
 
@@ -304,7 +309,7 @@ def demo_session(conn, ttl_seconds):
     """
     with transaction(conn):
         user = conn.execute("SELECT * FROM users WHERE username = 'viewer'").fetchone()
-        if user is None or user["role"] != "viewer" or user["disabled"] or user["totp_secret"]:
+        if not _demo_viewer(user):
             raise AuthError("not found", 404)
         return _start_session(conn, user, min(ttl_seconds, DEMO_SESSION_MAX_SECONDS), {"via": "public_demo"},
                               public_demo=True)
@@ -473,15 +478,18 @@ def logout(conn, token):
     conn.execute("DELETE FROM sessions WHERE token_hash = ?", (sha256(token),))
 
 
-def session_user(conn, token):
+def session_user(conn, token, *, public_demo=False):
     if not token:
         return None
     row = conn.execute(
-        "SELECT u.username, u.role, u.disabled, s.csrf_token, s.expires_at, s.sid, s.last_seen_at, s.public_demo FROM sessions s"
+        "SELECT u.username, u.role, u.disabled, u.totp_secret, s.csrf_token, s.expires_at, s.sid,"
+        " s.last_seen_at, s.public_demo FROM sessions s"
         " JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
         (sha256(token),),
     ).fetchone()
     if row is None or row["disabled"] or parse_iso(row["expires_at"]) < utcnow():
+        return None
+    if row["public_demo"] and not (public_demo and _demo_viewer(row)):
         return None
     now = utcnow()
     if not row["last_seen_at"] or \

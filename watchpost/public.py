@@ -7,6 +7,7 @@ event message or alert title: the landing is public.
 
 import threading
 import time
+from collections import Counter, defaultdict
 
 from . import geo, graph, queries
 
@@ -29,18 +30,15 @@ def _city(ip):
 
 def _incident_by_city(conn):
     """Which incident each source city mostly feeds, by evidence events."""
-    best = {}
+    totals = defaultdict(Counter)
     for row in conn.execute(
-            "SELECT ia.incident_id AS incident, e.src_ip AS ip, COUNT(*) AS n FROM incident_alerts ia"
+            "SELECT ia.incident_id AS incident, e.src_ip AS ip, COUNT(DISTINCT e.id) AS n FROM incident_alerts ia"
             " JOIN alert_events ae ON ae.alert_id = ia.alert_id JOIN events e ON e.id = ae.event_id"
             " WHERE e.src_ip IS NOT NULL AND e.src_ip != '' GROUP BY ia.incident_id, e.src_ip"):
         loc = _city(row["ip"])
-        if loc is None:
-            continue
-        current = best.get(loc["city"])
-        if current is None or row["n"] > current[1] or (row["n"] == current[1] and row["incident"] > current[0]):
-            best[loc["city"]] = (row["incident"], row["n"])
-    return {city: incident for city, (incident, _) in best.items()}
+        if loc is not None:
+            totals[loc["city"]][row["incident"]] += row["n"]
+    return {city: max(counts, key=lambda incident: (counts[incident], incident)) for city, counts in totals.items()}
 
 
 def _arcs(summary, incidents):

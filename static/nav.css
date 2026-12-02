@@ -46,11 +46,10 @@
     -webkit-mask-image: linear-gradient(#000 calc(100% - 24px), transparent); mask-image: linear-gradient(#000 calc(100% - 24px), transparent);
     padding-bottom: 20px; }
   body.authed .rail.menu-open .brand, body.authed .rail.menu-open .rail-foot { flex: none; }
-  /* The sheet lists only what the tab bar does not: the four core views and touch-useless shortcuts stay out. */
+  /* The four core views already have tabs. */
   body.authed .rail.menu-open #nav :is([data-view="dashboard"], [data-view="graph"], [data-view="incidents"], [data-view="alerts"]) { display: none; }
-  body.authed .rail.menu-open #kbd-help { display: none; }
   body.authed .rail.menu-open .rail-foot { gap: 0; }
-  body.authed .rail.menu-open .who { flex-wrap: nowrap; justify-content: space-between; gap: 8px; min-height: 44px; padding: 0 2px 0 6px; }
+  body.authed .rail.menu-open .who { flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; min-height: 44px; padding: 0 2px 0 6px; }
   body.authed .rail.menu-open #who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   body.authed .rail.menu-open #logout { flex: none; }
   body.authed .rail.menu-open #masked-pill { flex: none; }

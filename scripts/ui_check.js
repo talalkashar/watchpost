@@ -368,7 +368,7 @@ async function main() {
         check(await page.isHidden("#nav"), `${width}px nav folded behind the tab bar's More button`);
         await page.click("#tab-more");
         check(await page.isVisible("#nav") && (await page.getAttribute("#tab-more", "aria-expanded")) === "true", "More opens the nav sheet (aria-expanded=true)");
-        check(await page.isHidden("#nav button[data-view=alerts]") && await page.isHidden("#kbd-help"), "the sheet leaves out the tab bar's views and the shortcuts button");
+        check(await page.isHidden("#nav button[data-view=alerts]"), "the sheet leaves out the tab bar's views");
         await page.click("#nav button[data-view=events]");
         await page.waitForTimeout(500);
         check(await page.isHidden("#nav") && page.url().endsWith("#events"), "choosing a view closes the sheet");
@@ -440,9 +440,11 @@ async function main() {
       ];
       for (const [label, view, trigger] of dialogs) {
         await show(page, view);
-        // Phones have no shortcuts button (no keyboard); the ? key still opens the help.
-        if (width <= 400 && trigger === "#kbd-help") await page.keyboard.press("?");
-        else await page.locator(trigger).first().click();
+        if (width <= 400 && trigger === "#kbd-help") {
+          await page.tap("#tab-more");
+          await page.tap(trigger);
+          check(await page.locator("#modal h2").textContent() === "Keyboard shortcuts", `${width}px tap opens shortcut help`);
+        } else await page.locator(trigger).first().click();
         await page.waitForSelector("#modal[open]");
         const box = await page.evaluate(() => { const r = document.querySelector("#modal").getBoundingClientRect(); return { l: r.left, r: r.right, w: innerWidth, label: document.querySelector("#modal").getAttribute("aria-labelledby") }; });
         check(box.l >= 0 && box.r <= box.w, `${width}px ${label} fits the screen (${Math.round(box.l)}..${Math.round(box.r)} of ${box.w})`);
@@ -723,9 +725,17 @@ async function checkPublicDemo(browser) {
         if (linked) break;
       }
       check(linked, `${width}px selected city links to its incident in the investigation graph`);
+      const incidentHash = await incidentLink.getAttribute("href");
       await incidentLink.click();
-      await page.locator("#view h1").first().waitFor();
-      await page.goBack();
+      await page.waitForURL(url => url.hash === incidentHash);
+      await page.locator("#view tr.clickable").first().click();
+      const backToIncident = page.locator("#view p > a").filter({ hasText: /^← Incident #/ });
+      await backToIncident.waitFor();
+      check(await backToIncident.getAttribute("href") === incidentHash, `${width}px alert links back to the selected incident`);
+      await backToIncident.click();
+      await page.waitForURL(url => url.hash === incidentHash);
+      await page.getByRole("link", { name: "← Dashboard", exact: true }).click();
+      check(new URL(page.url()).hash === "#dashboard", `${width}px the second Back link returns to Dashboard`);
       await combined.getByRole("link", { name: "Open full graph" }).click();
       await page.locator(".graph-stage canvas").first().waitFor();
       await page.goto("about:blank");
@@ -759,6 +769,9 @@ async function checkPublicDemo(browser) {
       if (width <= 400) {
         const more = page.locator("#tab-more");
         await more.click();
+        if (process.env.UI_SCREENSHOTS) {
+          await page.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `more-${width}.png`), animations: "disabled" });
+        }
         check(await page.evaluate(() => document.activeElement.matches("#nav button") && document.activeElement.checkVisibility()),
           `${width}px More focuses a visible tool`);
         await page.locator('#tabbar button[data-view="dashboard"]').click();

@@ -6,6 +6,8 @@ import re
 import sqlite3
 
 from tests.helpers import Client, ServerTestCase
+from tests.test_events_omitted import add_incident
+from tests.test_gap_22 import add_alert, add_event
 from watchpost import graph, public
 
 IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
@@ -68,6 +70,36 @@ class PublicDemoTests(ServerTestCase):
         from watchpost.db import parse_iso
         self.assertLessEqual((parse_iso(expires) - parse_iso(created)).total_seconds(), 7200 + 1)
 
+    def test_existing_demo_requires_public_mode_but_password_session_does_not(self):
+        demo = self.client()
+        password = self.client("viewer")
+        self.assertEqual(demo.post("/api/auth/demo")[0], 200)
+        self.config.public_demo = False
+        self.assertEqual(demo.get("/api/dashboard")[0], 401)
+        self.assertEqual(password.get("/api/dashboard")[0], 200)
+        self.assertEqual(password.get("/api/auth/sessions")[0], 200)
+
+    def test_existing_demo_requires_an_eligible_viewer(self):
+        for change in ("role = 'analyst'", "totp_secret = 'enabled'", "username = 'other'", "disabled = 1"):
+            with self.subTest(change=change), sqlite3.connect(self.db_path) as conn:
+                demo = self.client()
+                self.assertEqual(demo.post("/api/auth/demo")[0], 200)
+                conn.execute("UPDATE users SET " + change + " WHERE username = 'viewer'")
+                conn.commit()
+                self.assertEqual(demo.get("/api/auth/me")[0], 401)
+                conn.execute("UPDATE users SET username = 'viewer', role = 'viewer', disabled = 0, totp_secret = NULL"
+                             " WHERE username IN ('viewer', 'other')")
+
+    def test_account_security_is_private_to_password_viewer(self):
+        demo = self.client()
+        password = self.client("viewer")
+        self.assertEqual(demo.post("/api/auth/demo")[0], 200)
+        for path in ("/api/auth/sessions", "/api/auth/mfa/status"):
+            with self.subTest(path=path):
+                self.assertEqual(demo.get(path)[0], 403)
+                self.assertEqual(password.get(path)[0], 200)
+        self.assertTrue(any(session["current"] for session in password.get("/api/auth/sessions")[1]))
+
     def test_demo_does_not_touch_the_lockout_counter(self):
         anon = Client(self.base)
         for _ in range(2):
@@ -90,6 +122,28 @@ class PublicDemoTests(ServerTestCase):
         codes = [anon.post("/api/auth/demo")[0] for _ in range(11)]
         self.assertEqual(codes[:10], [200] * 10)
         self.assertEqual(codes[10], 429)
+
+    def test_city_incident_uses_distinct_evidence_across_source_addresses(self):
+        viewer = self.client("viewer")
+        with sqlite3.connect(self.db_path) as conn:
+            six = [add_event(conn, n, src_ip=ip) for ip in ("192.0.2.1", "192.0.2.2") for n in range(3)]
+            first = add_incident(conn, [add_alert(conn, six)])
+            four = [add_event(conn, n, src_ip="192.0.2.3") for n in range(4)]
+            # A second alert references the same four events.
+            second = add_incident(conn, [add_alert(conn, four), add_alert(conn, four)])
+
+        def northhaven_incident():
+            public.clear_cache()
+            status, data, _ = viewer.get("/api/dashboard/investigation")
+            self.assertEqual(status, 200, data)
+            return next(arc["incident"] for arc in data["arcs"] if arc["city"] == "Northhaven")
+
+        self.assertEqual(northhaven_incident(), first)
+        with sqlite3.connect(self.db_path) as conn:
+            tied = [add_event(conn, n, src_ip="192.0.2.4") for n in range(2)]
+            conn.execute("INSERT INTO incident_alerts(alert_id, incident_id, added_at) VALUES (?,?,CURRENT_TIMESTAMP)",
+                         (add_alert(conn, tied), second))
+        self.assertEqual(northhaven_incident(), second)
 
     def test_pulse_has_aggregates_and_no_identities(self):
         admin = self.client("admin")

@@ -245,10 +245,16 @@ def me(req):
     return _masked_flag(req.conn, req.user, payload)
 
 
-# Account security: TOTP enrollment and sessions. The viewer can read its own status and sessions only.
+# Account security belongs to authenticated operators, including password-signed-in viewers.
+
+def _require_personal_account(req):
+    if req.user.get("public_demo"):
+        raise ApiError(403, "account security is unavailable in the public demo")
+
 
 @route("GET", "/api/auth/mfa/status")
 def mfa_status(req):
+    _require_personal_account(req)
     return auth.mfa_status(req.conn, req.user["username"])
 
 
@@ -269,6 +275,7 @@ def mfa_disable(req):
 
 @route("GET", "/api/auth/sessions")
 def my_sessions(req):
+    _require_personal_account(req)
     rows, omitted = auth.list_sessions(
         req.conn, req.user["username"], req.user.get("sid"))
     _set_omitted(req, omitted)
@@ -1691,7 +1698,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.user["role"] == "viewer" and self.command != "GET":
                 raise ApiError(403, "viewer tokens are read-only")
             return  # bearer tokens are not sent automatically by browsers, so no CSRF risk
-        self.user = auth.session_user(self.conn, self.session_token)
+        self.user = auth.session_user(self.conn, self.session_token, public_demo=self.app.config.public_demo)
         if self.user is None:
             raise ApiError(401, "authentication required")
         minimum = "analyst" if role == "ingest" else role
