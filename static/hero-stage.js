@@ -171,6 +171,35 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
   }
 
   // ---------- flat map (first paint, low power, no WebGL) ----------
+  function placeFlatLabels(labels, occupied, mw, mh) {
+    // Measure in SVG coordinates after mounting the text, so each name uses its actual font.
+    const sizes = labels.map(({ label }) => label.getBBox());
+    labels.forEach(({ label, x, y }, i) => {
+      const box = sizes[i], gap = 4;
+      const clamp = (value, max) => Math.max(gap, Math.min(value, max - gap));
+      const sides = [x + 11, x - 11 - box.width].map(left => clamp(left, mw - box.width));
+      let best, leastOverlap = Infinity;
+      // Try both sides of the marker before looking one text row farther away.
+      for (let offset = 0; offset < mh && leastOverlap > 0; offset += box.height + gap) {
+        for (const top of [y - 5 - box.height - offset, y + 5 + offset]) {
+          for (const left of sides) {
+            const t = clamp(top, mh - box.height), right = left + box.width, bottom = t + box.height;
+            const overlap = occupied.reduce((sum, b) => sum +
+              Math.max(0, Math.min(right, b.right + gap) - Math.max(left, b.left - gap)) *
+              Math.max(0, Math.min(bottom, b.bottom + gap) - Math.max(t, b.top - gap)), 0);
+            if (overlap < leastOverlap) {
+              best = { left, right, top: t, bottom };
+              leastOverlap = overlap;
+            }
+          }
+        }
+      }
+      label.setAttribute("x", best.left - box.x);
+      label.setAttribute("y", best.top - box.y);
+      occupied.push(best);
+    });
+  }
+
   function drawFlat() {
     if (!window.WPMap || !pulse || !width || !height) return;
     const mw = Math.min(width, height * (360 / 140)), mh = mw * (140 / 360);
@@ -189,6 +218,9 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
       for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
       return n;
     };
+    const labels = [], occupied = [];
+    const reserveMarker = (x, y) => occupied.push({ left: x - 7, right: x + 7, top: y - 7, bottom: y + 7 });
+    reserveMarker(hx, hy);
     for (const a of visibleArcs()) {
       const [x, y] = WPMap.project(a.lon, a.lat, mw, mh), color = arcColor(a), dim = city && a.city !== city;
       arcs.append(make("path", { d: WPMap.arcPath([a.lon, a.lat], [site.lon, site.lat], mw, mh), fill: "none",
@@ -196,13 +228,14 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
       const g = make("g", { class: `mk${a.city === city ? " is-selected" : ""}`, "data-city": a.city });
       g.style.color = color;  // CSSOM, not a style attribute: the CSP has no 'unsafe-inline'
       g.append(make("circle", { class: "halo", cx: x, cy: y, r: 7 }), make("circle", { class: "core", cx: x, cy: y, r: 3 }));
-      const left = x > mw - 76;
-      const label = make("text", { x: x + (left ? -7 : 7), y: Math.max(12, y - 6),
-        "text-anchor": left ? "end" : "start", class: "ml" });
+      const label = make("text", { class: "ml" });
       label.textContent = a.city;
       g.append(label);
       marks.append(g);
+      labels.push({ label, x, y });
+      reserveMarker(x, y);
     }
+    placeFlatLabels(labels, occupied, mw, mh);
     const ring = make("g", { class: "hq" });
     ring.append(make("circle", { class: "ring", cx: hx, cy: hy, r: 8 }), make("circle", { class: "core", cx: hx, cy: hy, r: 2.5 }));
     marks.append(ring);

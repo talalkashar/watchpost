@@ -683,7 +683,7 @@ async function main() {
 
 // Exercise the actual saved-view controls against a mix of critical and medium routes.
 async function checkSavedMap(browser, base, width, height) {
-  const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce" });
+  const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce", hasTouch: width === 390 });
   try {
     await ctx.addInitScript(() => Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 2 }));
     await ctx.request.post(base + "api/auth/login", { data: { username: "admin", password: ADMIN_PW } });
@@ -716,7 +716,23 @@ async function checkSavedMap(browser, base, width, height) {
         r.top < Math.max(svg.top, box.top) - 1 || r.bottom > Math.min(svg.bottom, box.bottom) + 1;
     }).map(n => n.textContent));
     check(await labels.count() === snapshot.arcs.length && !clipped.length, `${width}px flat city labels fit the drawing area (${clipped.join(", ") || "all fit"})`);
+    await stage.scrollIntoViewIfNeeded();
+    const boxes = await labels.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()));
+    const overlap = boxes.some((a, i) => boxes.slice(i + 1).some(b =>
+      a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom));
+    check(!overlap, `${width}px flat city labels are separated`);
     if (process.env.UI_SCREENSHOTS) await stage.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `flat-${width}.png`) });
+    for (const arc of snapshot.arcs) {
+      const label = stage.locator(".stage-flat").getByText(arc.city, { exact: true });
+      const box = await label.boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      if (width === 390) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
+      const linkMatches = arc.incident == null ? await incident.isHidden() :
+        await incident.isVisible() && await incident.getAttribute("href") === `#incidents/${arc.incident}`;
+      check(await status.textContent() === arc.city && linkMatches,
+        `${width}px pressing ${arc.city} selects its city and incident (${arc.incident ?? "none"})`);
+    }
     const medium = snapshot.arcs.find(a => a.severity === "medium" && a.incident != null);
     await stage.locator(`.mk[data-city="${medium.city}"] circle.core`).click();
     check(await incident.getAttribute("href") === `#incidents/${medium.incident}`, `${width}px selected medium city opens its incident`);
