@@ -338,7 +338,34 @@ async function main() {
     }
     await admin.page.setViewportSize({ width: 1440, height: 900 });
 
-    const alertId = await admin.page.evaluate(async () => (await (await fetch("/api/alerts?status=open")).json())[0].id);
+    const alertId = await admin.page.evaluate(async () => (await (await fetch("/api/alerts?status=open&severity=critical,high")).json())[0].id);
+    // Age a real alert in the throwaway database so both pending SLA targets are overdue.
+    execFileSync("python3", ["-c", [
+      "import sqlite3, sys",
+      "with sqlite3.connect(sys.argv[1]) as db:",
+      "    db.execute(\"UPDATE alerts SET event_count = 12345, created_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days') WHERE id = ?\", (sys.argv[2],))",
+    ].join("\n"), path.join(server.dir, "ui.db"), String(alertId)]);
+    await show(admin.page, "alerts");
+    const tabletRow = admin.page.locator(`.alert-results tr[data-id="${alertId}"]`);
+    for (const width of [768, 1024]) {
+      await admin.page.setViewportSize({ width, height: 1024 });
+      check(await tabletRow.evaluate(/** @param {HTMLTableRowElement} row */ (row) => {
+        const queue = row.closest(".alert-results");
+        const header = queue?.querySelector("th:nth-child(5)");
+        const count = row.cells[4];
+        if (!queue || header?.textContent !== "Events" || count.textContent !== "12345"
+          || !row.querySelector('.sla-badge[title*="ack and resolve"]')) return false;
+        const fitsOnOneLine = [header, count].every((cell) => {
+          const text = document.createRange();
+          text.selectNodeContents(cell);
+          const [line, next] = text.getClientRects();
+          const box = cell.getBoundingClientRect();
+          return line?.width > 0 && !next && line.left >= box.left && line.right <= box.right;
+        });
+        return fitsOnOneLine && queue.scrollWidth === queue.clientWidth && document.documentElement.scrollWidth === innerWidth;
+      }), `${width}px overdue alert keeps the Events heading and 12345 count on one line each and the queue fits`);
+    }
+    await admin.page.setViewportSize({ width: 1440, height: 900 });
     const incidentId = await admin.page.evaluate(async () => (await (await fetch("/api/incidents")).json())[0]?.id);
     await checkGraphTouch(browser, 820, 1180, incidentId);
     await checkGraphTouch(browser, 820, 1180, incidentId, "hold");
@@ -397,6 +424,58 @@ async function main() {
         check(await page.locator("#strip .synthetic, #view .synthetic, #view .syn").count() === 0,
           `${width}px #${v} has no repeated origin badges`);
         if (v === "alerts") {
+          const toggle = page.locator(".alert-filter-toggle");
+          const form = page.locator("#alert-filter-form");
+          const row = page.locator(".alert-results tr.clickable").first();
+          const rule = row.locator("td").nth(2);
+          if (width <= 760) {
+            check(await toggle.isVisible() && !await form.isVisible() && await toggle.getAttribute("aria-expanded") === "false",
+              `${width}px queue filters start collapsed`);
+            check(!await rule.isVisible() && await page.evaluate(() => {
+              const wrap = document.querySelector(".alert-results");
+              const badge = wrap?.querySelector("td .pill")?.getBoundingClientRect();
+              const bounds = wrap?.querySelector(".alert-title")?.getBoundingClientRect();
+              return wrap && badge && bounds && bounds.left >= badge.right && bounds.top < badge.bottom && wrap.scrollWidth === wrap.clientWidth;
+            }), `${width}px the badge sits beside the title and the queue fits without scrolling sideways`);
+            const overdueRow = page.locator(`.alert-results tr[data-id="${alertId}"]`);
+            check(await overdueRow.evaluate(/** @param {HTMLTableRowElement} tr */ (tr) => {
+              const badge = tr.querySelector('span[title*="ack and resolve"]');
+              const title = tr.querySelector(".alert-title")?.getBoundingClientRect();
+              const queue = tr.closest(".table-wrap");
+              if (!(badge instanceof HTMLElement) || !badge.checkVisibility() || !badge.innerText.includes("overdue")
+                || !title || !queue) return false;
+              const bounds = tr.getBoundingClientRect(), flag = badge.getBoundingClientRect();
+              const status = tr.querySelector(".st-open")?.getBoundingClientRect(), count = tr.cells[4].getBoundingClientRect();
+              const time = tr.querySelector("time b")?.getBoundingClientRect(), date = tr.querySelector("time small")?.getBoundingClientRect();
+              if (!status || !time || !date) return false;
+              const metadata = [status, count, time, date];
+              return flag.width > 0 && flag.height > 0 && flag.left >= bounds.left && flag.right <= bounds.right
+                && flag.left >= title.right && flag.top < title.bottom && flag.bottom > title.top
+                && metadata.every((r) => r.width > 0 && r.height > 0 && r.top >= title.bottom && r.bottom <= bounds.bottom)
+                && Math.max(...metadata.map((r) => r.top)) < Math.min(...metadata.map((r) => r.bottom))
+                && status.right <= count.left && count.right <= time.left && time.right <= date.left
+                && date.right <= bounds.right && queue.scrollWidth === queue.clientWidth;
+            }), `${width}px overdue alert keeps status, event count and full timestamp on the second line with a visible overdue badge and no queue overflow`);
+            const title = await row.locator(".alert-title").textContent();
+            const ruleId = await rule.textContent();
+            await row.click();
+            await page.getByRole("heading", { name: title, exact: true }).waitFor();
+            check((await page.locator(".card p").filter({ hasText: /^Rule:/ }).innerText()).includes(ruleId),
+              `${width}px detail shows the queue's full title and rule ID`);
+            await page.keyboard.press("Escape");
+            await toggle.click();
+            check(await form.isVisible() && await toggle.getAttribute("aria-expanded") === "true", `${width}px one tap opens filters`);
+            await form.locator("[name=severity]").selectOption("high");
+            await form.locator("[type=submit]").click();
+            await toggle.filter({ hasText: "Showing open high" }).waitFor();
+            await toggle.click();
+            await form.locator("#alert-filter-reset").click();
+            await toggle.filter({ hasText: "Showing all alerts" }).waitFor();
+            check(!await form.isVisible(), `${width}px apply and reset update the collapsed filter summary`);
+          } else {
+            check(!await toggle.isVisible() && await form.isVisible() && await rule.isVisible(),
+              `${width}px desktop retains its filter form and rule column`);
+          }
           const related = page.locator(".active-incidents");
           await related.locator("summary").click();
           check(await related.locator("tbody tr[data-id]").first().isVisible(), `${width}px active incidents expand`);
