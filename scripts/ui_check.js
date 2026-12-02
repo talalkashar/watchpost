@@ -20,6 +20,7 @@ const path = require("path");
 const PORT = process.env.SIEM_PORT || "8090";
 const BASE = `http://127.0.0.1:${PORT}/`;
 const ADMIN_PW = "ui-check-admin-pass-1";
+const ANALYST_PW = "ui-check-analyst-pass-1";
 const VIEWER_PW = "ui-check-viewer-pass-1";
 const failures = [];
 const fail = (msg) => { failures.push(msg); console.log(`  FAIL ${msg}`); };
@@ -30,7 +31,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function startServer(port = PORT, extra = {}) {
   const dir = fs.mkdtempSync(path.join("/tmp", "watchpost-ui-"));
   const env = { ...process.env, ...extra, SIEM_PORT: String(port), SIEM_HOST: "127.0.0.1", SIEM_DB: path.join(dir, "ui.db"),
-    SIEM_ADMIN_PASSWORD: ADMIN_PW, SIEM_ANALYST_PASSWORD: "ui-check-analyst-pass-1", SIEM_VIEWER_PASSWORD: VIEWER_PW,
+    SIEM_ADMIN_PASSWORD: ADMIN_PW, SIEM_ANALYST_PASSWORD: ANALYST_PW, SIEM_VIEWER_PASSWORD: VIEWER_PW,
     SIEM_RATE_LIMIT: "0" };
   const proc = spawn("python3", ["main.py"], { cwd: path.join(__dirname, ".."), env, stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
@@ -631,6 +632,34 @@ async function main() {
       await page.waitForTimeout(500);
       check((await page.evaluate(() => document.activeElement?.getAttribute("href"))) === inc, "Esc returns to Incidents with the card selected");
       check(!errors.length, `no JS errors during triage${errors.length ? `: ${errors.join(" | ")}` : ""}`);
+      await ctx.close();
+    }
+
+    // Phone More owns the keyboard until dismissed, even on a writable detail page.
+    {
+      const { ctx, page } = await login(browser, "analyst", ANALYST_PW, 390);
+      for (const view of ["alerts", "incidents"]) {
+        const records = await (await ctx.request.get(BASE + "api/" + view)).json();
+        const { id } = records.find(record => record.status === "open");
+        const detail = `${view}/${id}`;
+        const apiUrl = BASE + "api/" + detail;
+        const storedStatus = async () => (await (await ctx.request.get(apiUrl)).json()).status;
+        await show(page, detail);
+        await page.getByRole("button", { name: "Start investigating", exact: true }).waitFor();
+        const more = page.locator("#tab-more");
+        await more.tap();
+        await page.keyboard.press("a");
+        check(await more.getAttribute("aria-expanded") === "true" && await storedStatus() === "open",
+          `More keeps ${detail} open when the analyst presses a`);
+        await page.keyboard.press("Escape");
+        check(await more.getAttribute("aria-expanded") === "false" && new URL(page.url()).hash === "#" + detail
+          && await more.evaluate(b => b === document.activeElement), `Escape closes More on ${detail} and refocuses More`);
+        const [update] = await Promise.all([
+          page.waitForResponse(r => r.url() === apiUrl + "/status" && r.request().method() === "POST"),
+          page.keyboard.press("a"),
+        ]);
+        check(update.ok() && await storedStatus() === "investigating", `a updates stored ${detail} after More closes`);
+      }
       await ctx.close();
     }
 
