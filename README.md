@@ -15,14 +15,14 @@ git clone --depth 1 https://github.com/talalkashar/watchpost.git &&
 
 The command reads the bundled synthetic SSH log into SQLite in memory. Expect **19 accepted records, one rejected line and two alerts**. One rule counts failures from the address, the other counts failures against the root account. Each run starts fresh and needs no login or running server.
 
-[Try the hosted console](https://watchpost-nxxu.onrender.com) with the read-only user `viewer` and password `watchpost-viewer-demo`. Allow time for the service to wake up.
+The hosted demo opens directly on the read-only dashboard. Allow time for the service to wake up. [Try the hosted console](https://watchpost-nxxu.onrender.com).
 
 ## Investigate in the browser
 
 1. In the cloned directory, run `./start.sh`. Leave that terminal running and open [the local console](http://127.0.0.1:8080).
 2. Sign in as `admin` with the first-start password saved in `data/initial_credentials.txt`. The local console keeps its database between runs.
 3. To reproduce the screenshot, open **Ingest**, choose `samples/auth.log`, set **Year (BSD syslog)** to **2026**, tick **Mark as synthetic**, and click **Ingest**. In **Alerts**, open the high-severity SSH alert. Scroll to **Evidence** to read the events behind it.
-4. For a fuller dashboard, open **Admin → Load demo data**. On a phone, **Menu** opens the navigation. Stop the local server with Ctrl+C.
+4. For a fuller dashboard, open **Admin → Load demo data**. On a phone, the bottom tabs open Dashboard, Graph, Incidents and Alerts. Tap **More** for Admin and the other tools. Stop the local server with Ctrl+C.
 
 ## Three investigations to try
 

@@ -196,7 +196,9 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
       const g = make("g", { class: `mk${a.city === city ? " is-selected" : ""}`, "data-city": a.city });
       g.style.color = color;  // CSSOM, not a style attribute: the CSP has no 'unsafe-inline'
       g.append(make("circle", { class: "halo", cx: x, cy: y, r: 7 }), make("circle", { class: "core", cx: x, cy: y, r: 3 }));
-      const label = make("text", { x: x + 7, y: Math.max(12, y - 6), class: "ml" });
+      const left = x > mw - 76;
+      const label = make("text", { x: x + (left ? -7 : 7), y: Math.max(12, y - 6),
+        "text-anchor": left ? "end" : "start", class: "ml" });
       label.textContent = a.city;
       g.append(label);
       marks.append(g);
@@ -373,9 +375,15 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
       pulse = next;
       const key = JSON.stringify(next.graph);
       if (key !== graphKey) { graph = buildGraph(next.graph); graphKey = key; tiles.clear(); }
-      if ((city && !next.arcs.some(a => a.city === city)) ||
-          (incident != null && !next.graph.nodes.some(n => n.type === "incident" && n.incident === incident))) { city = null; incident = null; }
+      if (city) {
+        const arc = next.arcs.find(a => a.city === city);
+        city = arc?.city ?? null;
+        incident = arc?.incident ?? null;
+      } else if (!next.graph.nodes.some(n => n.type === "incident" && n.incident === incident)) {
+        incident = null;
+      }
       orbit?.data(rows(), hq());
+      orbit?.highlight(city);
       sync();
       if (!orbit && wantGlobe && !failed) {
         const later = window.requestIdleCallback || ((fn) => setTimeout(fn, 300));

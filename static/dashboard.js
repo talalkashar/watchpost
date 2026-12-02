@@ -30,6 +30,10 @@ const DASH_FILTERS = {
   critical: ["critical"],
 };
 
+function mapSeverityVisible(severity, severities) {
+  return severities.includes(severity === "info" ? "low" : severity);
+}
+
 // ---------- small helpers ----------
 function svgNode(markup) {
   const doc = new DOMParser().parseFromString(markup, "image/svg+xml");
@@ -764,6 +768,7 @@ const Dash = {
   applyView() {
     this.applyLayout();
     this.applySeverity();
+    this.mapView?.setSeverities(this.severities);
   },
   // A hidden panel reports 0. Keep the fallback until it is on screen, and do not
   // inflate a narrow box to 120px (that clips the SVG inside overflow:hidden).
@@ -817,7 +822,7 @@ const Dash = {
       this.mapView.update([], null, summary.unknown);
       return;
     }
-    const ranked = summary.arcs.filter(c => this.severities.includes(c.sev === "info" ? "low" : c.sev));
+    const ranked = summary.arcs.filter(c => mapSeverityVisible(c.sev, this.severities));
     const esc = WPCharts.esc;
     const [hx, hy] = WPMap.project(hq.lon, hq.lat, w, h);
     const placed = [{ x: hx, y: hy }];

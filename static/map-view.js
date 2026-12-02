@@ -1,5 +1,29 @@
 "use strict";
 
+// Graph edges index into the node array. Keep each visible route’s incident and
+// its evidence together, then reindex the surviving edges for the renderer.
+function investigationForView(pulse, severities) {
+  if (DASH_FILTERS.all.every(s => severities.includes(s))) return pulse;
+  const arcs = pulse.arcs.filter(a => mapSeverityVisible(a.severity, severities));
+  const cities = new Set(arcs.map(a => a.city));
+  const incidents = new Set(arcs.map(a => a.incident).filter(id => id != null));
+  const { nodes, edges } = pulse.graph;
+  const keep = new Set();
+  nodes.forEach((node, i) => { if (incidents.has(node.incident)) keep.add(i); });
+  for (const [source, target, type] of edges) {
+    if (type === "evidence" && keep.has(source) && (!nodes[target].city || cities.has(nodes[target].city))) keep.add(target);
+  }
+  const indices = new Map();
+  const visibleNodes = nodes.filter((_, i) => {
+    if (!keep.has(i)) return false;
+    indices.set(i, indices.size);
+    return true;
+  });
+  const visibleEdges = edges.filter(([s, t]) => keep.has(s) && keep.has(t))
+    .map(([s, t, type]) => [indices.get(s), indices.get(t), type]);
+  return { ...pulse, arcs, graph: { nodes: visibleNodes, edges: visibleEdges } };
+}
+
 // Each dashboard mount owns one controller. Only an intersecting card in globe
 // mode imports the renderer and imagery.
 class AttackMapView {
@@ -9,6 +33,7 @@ class AttackMapView {
     this.wantGlobe = true;
     this.active = false;
     this.rows = [];
+    this.severities = DASH_FILTERS.all;
     this.selected = null;
     this.running = !this.motion.matches;
     this.life = new AbortController();
@@ -123,15 +148,28 @@ class AttackMapView {
       ]);
       if (this.life.signal.aborted || !this.combined) return;
       this.composite ??= createStage(this.combinedStage, { onSelect: selection => this.showCase(selection) });
-      this.composite.data(pulse);
-      this.overviewText = `${pulse.arcs.length} routes · ${pulse.graph.nodes.length} graph nodes`;
-      this.nextCase.disabled = !pulse.graph.nodes.some(n => n.type === "incident");
-      this.showCase(this.composite.selection());
+      this.pulse = pulse;
+      this.renderInvestigation();
     } catch (error) {
       if (!this.life.signal.aborted) this.stageStatus.textContent = `Investigation unavailable: ${error.message}`;
     } finally {
       this.fetching = false;
     }
+  }
+
+  setSeverities(severities) {
+    if (this.severities === severities) return;
+    this.severities = severities;
+    this.renderInvestigation();
+  }
+
+  renderInvestigation() {
+    if (!this.composite || !this.pulse) return;
+    const pulse = investigationForView(this.pulse, this.severities);
+    this.composite.data(pulse);
+    this.overviewText = `${pulse.arcs.length} routes · ${pulse.graph.nodes.length} graph nodes`;
+    this.nextCase.disabled = !pulse.graph.nodes.some(n => n.type === "incident");
+    this.showCase(this.composite.selection());
   }
 
   showCase({ incident, city }) {

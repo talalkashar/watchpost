@@ -12,7 +12,7 @@
 // entry, Back between the landing, the sign-in card and the console, and the phone tab bar's clearance.
 "use strict";
 const { chromium } = require("playwright-core");
-const { spawn } = require("child_process");
+const { spawn, execFileSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -681,6 +681,83 @@ async function main() {
   process.exit(failures.length ? 1 : 0);
 }
 
+// Exercise the actual saved-view controls against a mix of critical and medium routes.
+async function checkSavedMap(browser, base, width, height) {
+  const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce" });
+  try {
+    await ctx.addInitScript(() => Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 2 }));
+    await ctx.request.post(base + "api/auth/login", { data: { username: "admin", password: ADMIN_PW } });
+    const snapshot = await (await ctx.request.get(base + "api/dashboard/investigation")).json();
+    const critical = snapshot.arcs.filter(a => a.severity === "critical");
+    check(critical.length === 2 && snapshot.arcs.length === 6, `${width}px fixture has two critical and four other routes`);
+    const page = await ctx.newPage();
+    await page.goto(base + "#dashboard");
+    const stage = page.locator(".investigation-stage");
+    const status = page.locator(".combined-tools [role=status]");
+    const incident = page.locator(".combined-tools a[href^='#incidents/']");
+    async function expectRoutes(arcs, step) {
+      const names = arcs.map(a => a.city).sort();
+      await page.waitForFunction(n => document.querySelector(".combined-tools [role=status]")?.textContent.startsWith(n + " routes ·"), arcs.length);
+      const drawn = await stage.locator(".stage-flat .mk").evaluateAll(marks => marks.map(m => m.dataset.city).sort());
+      check(JSON.stringify(drawn) === JSON.stringify(names) && await stage.locator("g.arcs path").count() === arcs.length,
+        `${width}px ${step} shows ${names.join(", ")} and counts ${arcs.length} routes`);
+    }
+    const picker = page.getByRole("combobox", { name: "Saved dashboard view" });
+    const apply = async value => {
+      await picker.selectOption(value);
+      await page.getByRole("button", { name: "Apply", exact: true }).click();
+    };
+    await expectRoutes(snapshot.arcs, "Default");
+    const labels = page.locator('.investigation-stage[data-render="flat"] .stage-flat .mk text');
+    const clipped = await labels.evaluateAll(nodes => nodes.filter(n => {
+      const r = n.getBoundingClientRect(), svg = n.ownerSVGElement.getBoundingClientRect();
+      const box = n.closest(".investigation-stage").getBoundingClientRect();
+      return r.left < Math.max(svg.left, box.left) - 1 || r.right > Math.min(svg.right, box.right) + 1 ||
+        r.top < Math.max(svg.top, box.top) - 1 || r.bottom > Math.min(svg.bottom, box.bottom) + 1;
+    }).map(n => n.textContent));
+    check(await labels.count() === snapshot.arcs.length && !clipped.length, `${width}px flat city labels fit the drawing area (${clipped.join(", ") || "all fit"})`);
+    if (process.env.UI_SCREENSHOTS) await stage.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `flat-${width}.png`) });
+    const medium = snapshot.arcs.find(a => a.severity === "medium" && a.incident != null);
+    await stage.locator(`.mk[data-city="${medium.city}"] circle.core`).click();
+    check(await incident.getAttribute("href") === `#incidents/${medium.incident}`, `${width}px selected medium city opens its incident`);
+    await page.getByText("Save a view", { exact: true }).click();
+    await page.locator(".view-save-form [name=name]").fill(`Critical only ${width}`);
+    await page.locator(".view-save-form [name=filter]").selectOption("critical");
+    await page.getByRole("button", { name: "Save new" }).click();
+    await expectRoutes(critical, "saved view");
+    const saved = await picker.inputValue();
+    check(await incident.isHidden(), `${width}px saving clears the excluded city and incident link`);
+    await stage.getByRole("button", { name: "Enable 3D" }).click();
+    await page.locator('.investigation-stage[data-render="globe"] canvas.orbit-surface').waitFor();
+    await apply("");
+    await expectRoutes(snapshot.arcs, "globe Default");
+    await apply(saved);
+    await expectRoutes(critical, "applied globe view");
+    await Promise.all([page.waitForResponse("**/api/dashboard/investigation"), page.evaluate(() => Live.refreshSummary())]);
+    await page.waitForFunction(() => !Dash.mapView.fetching);
+    await expectRoutes(critical, "refreshed globe view");
+    if (process.env.UI_SCREENSHOTS) await page.locator("#p-map").screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `critical-globe-${width}.png`) });
+    const ids = new Set(critical.map(a => a.incident).filter(id => id != null));
+    const seen = new Set();
+    for (const _ of ids) {
+      await page.getByRole("button", { name: "Next incident" }).click();
+      const city = await status.textContent();
+      const arc = critical.find(a => a.city === city);
+      const href = await incident.getAttribute("href");
+      if (arc && href === `#incidents/${arc.incident}`) seen.add(arc.incident);
+    }
+    check(ids.size > 0 && seen.size === ids.size, `${width}px filtered globe cycles only through incidents linked to visible routes`);
+    await page.getByRole("button", { name: "Map details" }).click();
+    await page.getByRole("button", { name: "2D", exact: true }).click();
+    const details = await page.locator("#map .mk").evaluateAll(rows => rows.map(row => row.dataset.city).sort());
+    check(JSON.stringify(details) === JSON.stringify(critical.map(a => a.city).sort()), `${width}px Map details agrees with the saved view`);
+    await page.getByRole("button", { name: "Combined view" }).click();
+    await expectRoutes(critical, "reopened combined view");
+    await apply("");
+    await expectRoutes(snapshot.arcs, "restored Default");
+  } finally { await ctx.close(); }
+}
+
 // The signed-out front door (SIEM_PUBLIC_DEMO=1): a visitor lands straight in the read-only console, the
 // Watchpost wordmark opens the overview page, and sign out reaches the operator card.
 async function checkPublicDemo(browser) {
@@ -697,6 +774,13 @@ async function checkPublicDemo(browser) {
       });
       if (!loaded.ok()) throw Error(`Demo fixture failed (${loaded.status()})`);
     } finally { await seed.close(); }
+    execFileSync("python3", ["-c", [
+      "import sqlite3, sys",
+      "with sqlite3.connect(sys.argv[1]) as db:",
+      "    db.execute(\"UPDATE alerts SET severity='medium'\")",
+      "    db.execute(\"UPDATE events SET severity=CASE WHEN src_ip LIKE '192.0.2.%' THEN 'critical' ELSE 'medium' END\")",
+    ].join("\n"), path.join(demo.dir, "ui.db")]);
+    for (const [width, height] of [[390, 844], [1280, 900], [2560, 1440]]) await checkSavedMap(browser, base, width, height);
     for (const width of [320, 390, 1280, 1440, 2560]) {
       console.log(`\n== ${width}px, public demo landing ==`);
       const height = width === 320 ? 568 : width === 390 ? 844 : width === 2560 ? 1440 : 900;
