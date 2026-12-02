@@ -995,6 +995,13 @@ body[data-view="admin"] .sessions button.danger:focus-visible {
       overflow-wrap: anywhere;
     }
     .alert-results code, .alert-results .cell-stack .pill { white-space: normal; overflow-wrap: anywhere; }
+    body[data-view="alerts"] #view > .card[data-kbd-list] .alert-results :is(th, td):is(:first-child, :nth-child(5), :last-child) {
+      white-space: nowrap;
+    }
+  }
+  @container (width < 600px) {
+    /* Keep the overdue label visible and its full target description accessible. */
+    .alert-results .sla-badge > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   }
 }
 @media (max-width: 760px) {

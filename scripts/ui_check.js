@@ -345,6 +345,27 @@ async function main() {
       "with sqlite3.connect(sys.argv[1]) as db:",
       "    db.execute(\"UPDATE alerts SET event_count = 12345, created_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days') WHERE id = ?\", (sys.argv[2],))",
     ].join("\n"), path.join(server.dir, "ui.db"), String(alertId)]);
+    await show(admin.page, "alerts");
+    const tabletRow = admin.page.locator(`.alert-results tr[data-id="${alertId}"]`);
+    for (const width of [768, 1024]) {
+      await admin.page.setViewportSize({ width, height: 1024 });
+      check(await tabletRow.evaluate(/** @param {HTMLTableRowElement} row */ (row) => {
+        const queue = row.closest(".alert-results");
+        const header = queue?.querySelector("th:nth-child(5)");
+        const count = row.cells[4];
+        if (!queue || header?.textContent !== "Events" || count.textContent !== "12345"
+          || !row.querySelector('.sla-badge[title*="ack and resolve"]')) return false;
+        const fitsOnOneLine = [header, count].every((cell) => {
+          const text = document.createRange();
+          text.selectNodeContents(cell);
+          const [line, next] = text.getClientRects();
+          const box = cell.getBoundingClientRect();
+          return line?.width > 0 && !next && line.left >= box.left && line.right <= box.right;
+        });
+        return fitsOnOneLine && queue.scrollWidth === queue.clientWidth && document.documentElement.scrollWidth === innerWidth;
+      }), `${width}px overdue alert keeps the Events heading and 12345 count on one line each and the queue fits`);
+    }
+    await admin.page.setViewportSize({ width: 1440, height: 900 });
     const incidentId = await admin.page.evaluate(async () => (await (await fetch("/api/incidents")).json())[0]?.id);
     await checkGraphTouch(browser, 820, 1180, incidentId);
     await checkGraphTouch(browser, 820, 1180, incidentId, "hold");
