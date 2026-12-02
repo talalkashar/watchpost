@@ -598,6 +598,7 @@ const Dash = {
   async update(d) {
     this.data = d;
     if (this.renderEmpty()) { this.lastMapEvent = null; return; }
+    this.mapView?.loadInvestigation();
     if (!this.feedCount) this.fillFeed(d.recent_events);
     const recent = d.recent_events || [];
     this.noteMapTime(recent);

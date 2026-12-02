@@ -5,6 +5,7 @@
 class AttackMapView {
   constructor() {
     this.motion = matchMedia("(prefers-reduced-motion: reduce)");
+    this.combined = true;
     this.wantGlobe = true;
     this.active = false;
     this.rows = [];
@@ -47,12 +48,27 @@ class AttackMapView {
     this.legend.open = !narrow.matches;
     on(narrow, "change", () => { this.legend.open = !narrow.matches; });
     const metric = (label, id) => el("div", {}, el("dt", {}, label), el("dd", { id }, "—"));
-    this.card = panel("p-map", "Attack map", [
+    this.combinedStage = el("div", { class: "stage" },
+      el("canvas", { class: "stage-halo", "aria-hidden": "true" }),
+      el("div", { class: "stage-flat" }),
+      el("div", { class: "stage-globe" }, el("span", { class: "orbit-bearing", "aria-hidden": "true" })),
+      el("button", { type: "button", class: "stage-3d", hidden: true }, "Enable 3D"));
+    this.caseLink = el("a", { hidden: true });
+    this.stageStatus = el("span", { role: "status" }, "Loading investigation…");
+    this.nextCase = el("button", { type: "button", class: "ghost", disabled: true }, "Next incident");
+    on(this.nextCase, "click", () => this.composite?.cycleIncident());
+    this.detailToggle = el("button", { type: "button", class: "ghost" }, "Map details");
+    on(this.detailToggle, "click", () => this.setCombined(!this.combined));
+    this.card = panel("p-map", "Investigation map", [this.detailToggle,
       el("div", { class: "orbit-modes", role: "group", "aria-label": "Map projection" }, this.globeButton, this.flatButton)],
+      el("div", { class: "combined-view" }, this.combinedStage,
+        el("div", { class: "combined-tools" }, this.stageStatus, this.caseLink, this.nextCase,
+          el("a", { href: "#graph" }, "Open full graph"))),
       el("div", { class: "orbit-main" }, el("div", { class: "orbit-view" }, this.stage, cameraTools), this.side),
       el("dl", { class: "orbit-metrics" }, metric("Mapped arcs", "map-count"), metric("Events/min", "map-rate"),
         metric("Last event", "map-last"), metric("UTC clock", "map-clock")),
       el("div", { class: "orbit-foot" }, this.legend, el("span", { id: "map-unknown" })));
+    this.card.dataset.combined = "true";
     on(this.flatButton, "click", () => this.mode(false));
     on(this.globeButton, "click", () => this.mode(true));
     on(this.motionButton, "click", () => {
@@ -85,6 +101,48 @@ class AttackMapView {
     this.refreshMode();
   }
 
+  setCombined(on) {
+    this.combined = on;
+    this.card.dataset.combined = String(on);
+    this.detailToggle.textContent = on ? "Map details" : "Combined view";
+    if (on) this.loadInvestigation();
+    else {
+      this.composite?.dispose();
+      this.composite = null;
+      Dash.redraw();
+    }
+    this.refreshMode();
+  }
+
+  async loadInvestigation() {
+    if (!this.combined || this.fetching || this.life.signal.aborted) return;
+    this.fetching = true;
+    try {
+      const [{ createStage }, pulse] = await Promise.all([
+        import("./hero-stage.js"), api("/api/dashboard/investigation"),
+      ]);
+      if (this.life.signal.aborted || !this.combined) return;
+      this.composite ??= createStage(this.combinedStage, { onSelect: selection => this.showCase(selection) });
+      this.composite.data(pulse);
+      this.overviewText = `${pulse.arcs.length} routes · ${pulse.graph.nodes.length} graph nodes`;
+      this.nextCase.disabled = !pulse.graph.nodes.some(n => n.type === "incident");
+      this.showCase(this.composite.selection());
+    } catch (error) {
+      if (!this.life.signal.aborted) this.stageStatus.textContent = `Investigation unavailable: ${error.message}`;
+    } finally {
+      this.fetching = false;
+    }
+  }
+
+  showCase({ incident, city }) {
+    this.stageStatus.textContent = city || this.overviewText;
+    this.caseLink.hidden = incident == null;
+    if (incident != null) {
+      this.caseLink.href = `#incidents/${incident}`;
+      this.caseLink.textContent = `Incident #${incident}`;
+    }
+  }
+
   mode(globe) {
     this.wantGlobe = globe;
     this.refreshMode();
@@ -99,7 +157,7 @@ class AttackMapView {
       gl = surface.getContext("webgl2", { alpha: true, antialias: true, powerPreference: "low-power" });
       if (!gl) throw Error("WebGL 2 unavailable");
       const { createOrbit } = await import("./orbit.js");
-      if (signal.aborted || !this.wantGlobe || !this.near) return;
+      if (signal.aborted || this.combined || !this.wantGlobe || !this.near) return;
       handedOff = true;
       this.orbit = await createOrbit(this.stage, gl, {
         select: city => this.select(city),
@@ -136,7 +194,7 @@ class AttackMapView {
 
   refreshMode() {
     const allowed = !this.failed;
-    this.active = !!(this.orbit && this.wantGlobe && allowed);
+    this.active = !!(!this.combined && this.orbit && this.wantGlobe && allowed);
     const flat = !this.wantGlobe || !allowed;
     this.card.dataset.mode = flat ? "2d" : (this.active ? "3d" : "loading");
     this.flatButton.setAttribute("aria-pressed", String(flat));
@@ -150,7 +208,7 @@ class AttackMapView {
     this.motionButton.dataset.running = String(this.running);
     this.stage.querySelector(".orbit-bearing").hidden = !this.active;
     this.orbit?.state(this.active && this.near && !document.hidden, this.running, this.motion.matches);
-    if (allowed && this.wantGlobe && this.near && !document.hidden && !this.orbit && !this.loading) this.load();
+    if (!this.combined && allowed && this.wantGlobe && this.near && !document.hidden && !this.orbit && !this.loading) this.load();
   }
 
   select(city) {
@@ -216,6 +274,7 @@ class AttackMapView {
 
   dispose() {
     clearTimeout(this.hover);
+    this.composite?.dispose();
     this.life.abort();
     this.observer.disconnect();
     this.orbit?.dispose();

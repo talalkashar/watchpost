@@ -208,7 +208,7 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
 
   // ---------- globe ----------
   async function loadGlobe() {
-    if (loading || orbit || failed || !wantGlobe) return;
+    if (life.signal.aborted || loading || orbit || failed || !wantGlobe) return;
     loading = true;
     const signal = life.signal;
     let gl, handed = false;
@@ -320,7 +320,7 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
     sync();
   }
   function cycleIncident() {
-    const list = [...new Set((pulse?.arcs || []).map(a => a.incident).filter(i => i !== null && i !== undefined))];
+    const list = (pulse?.graph.nodes || []).filter(n => n.type === "incident").map(n => n.incident);
     if (!list.length) return focus({ incident: null });
     const at = list.indexOf(incident);
     focus({ incident: list[(at + 1) % list.length] });
@@ -371,11 +371,11 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
   const api = {
     data(next) {
       pulse = next;
-      const key = `${next.graph.nodes.length}:${next.graph.edges.length}`;
+      const key = JSON.stringify(next.graph);
       if (key !== graphKey) { graph = buildGraph(next.graph); graphKey = key; tiles.clear(); }
-      if (city && !next.arcs.some(a => a.city === city)) { city = null; incident = null; }
+      if ((city && !next.arcs.some(a => a.city === city)) ||
+          (incident != null && !next.graph.nodes.some(n => n.type === "incident" && n.incident === incident))) { city = null; incident = null; }
       orbit?.data(rows(), hq());
-      flatKey = flatKey && flatKey;  // the base map stays; arcs repaint below
       sync();
       if (!orbit && wantGlobe && !failed) {
         const later = window.requestIdleCallback || ((fn) => setTimeout(fn, 300));

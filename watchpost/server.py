@@ -210,7 +210,7 @@ def login_demo(req):
         raise ApiError(429, f"too many demo sessions; retry in {retry_after} s")
     token, csrf, user = auth.demo_session(req.conn, req.app.config.session_ttl_seconds)
     req.set_cookie = token
-    return _masked_flag(req.conn, user, {"user": user, "csrf_token": csrf})
+    return _masked_flag(req.conn, user, {"user": user, "csrf_token": csrf, "demo_session": True})
 
 
 @route("GET", "/api/public/pulse", role="public")
@@ -238,6 +238,8 @@ def logout(req):
 @route("GET", "/api/auth/me")
 def me(req):
     payload = {"user": {"username": req.user["username"], "role": req.user["role"]}}
+    if req.user.get("public_demo"):
+        payload["demo_session"] = True
     if "csrf" in req.user:
         payload["csrf_token"] = req.user["csrf"]
     return _masked_flag(req.conn, req.user, payload)
@@ -875,6 +877,12 @@ def dashboard(req):
     return {**queries.dashboard(req.conn),
             "risky_entities": ranked["entities"],
             "risky_entities_omitted": ranked["entities_omitted"]}
+
+
+@route("GET", "/api/dashboard/investigation")
+def dashboard_investigation(req):
+    pulse = public.pulse(req.conn, req.app.config, req.app.storyline.snapshot().get("running", False))
+    return {key: pulse[key] for key in ("arcs", "hq", "graph")}
 
 
 @route("GET", "/api/graph")
@@ -1615,7 +1623,8 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(result, Download):
                 headers["Content-Disposition"] = f'attachment; filename="{result.filename}"'
                 return self._send(self.status, self._download_body(result), result.content_type, headers)
-            if self.masker is not None:
+            # The investigation summary uses the public pulse schema, which contains no identity fields.
+            if self.masker is not None and fn is not dashboard_investigation:
                 result = graph.mask_snapshot(result, self.masker) if fn is investigation_graph else self.masker.mask(result)
             self._send(self.status, result, extra_headers=headers)
         except ApiError as exc:

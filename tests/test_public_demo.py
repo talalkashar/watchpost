@@ -19,6 +19,7 @@ class PublicDemoOffTests(ServerTestCase):
         self.assertEqual(anon.get("/api/public/pulse")[0], 404)
         self.assertEqual(anon.post("/api/auth/demo")[0], 404)
         self.assertEqual(anon.get("/api/dashboard")[0], 401)
+        self.assertEqual(anon.get("/api/dashboard/investigation")[0], 401)
 
 
 class PublicDemoNoViewerTests(ServerTestCase):
@@ -47,10 +48,13 @@ class PublicDemoTests(ServerTestCase):
         status, data, headers = anon.post("/api/auth/demo")
         self.assertEqual(status, 200, data)
         self.assertEqual(data["user"], {"username": "viewer", "role": "viewer"})
+        self.assertIs(data["demo_session"], True)
         self.assertIn("wp_session=", headers.get("Set-Cookie", ""))
         anon.csrf = data["csrf_token"]
         self.assertEqual(anon.get("/api/dashboard")[0], 200)
         self.assertEqual(anon.get("/api/auth/me")[1]["user"]["role"], "viewer")
+        self.assertIs(anon.get("/api/auth/me")[1]["demo_session"], True)
+        self.assertNotIn("demo_session", self.client("viewer").get("/api/auth/me")[1])
         self.assertEqual(anon.post("/api/demo/load", {"force": True})[0], 403)
         self.assertEqual(anon.post("/api/alerts/1/status", {"status": "resolved"})[0], 403)
 

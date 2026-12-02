@@ -265,6 +265,9 @@ async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROME });
   try {
     await waitReady();
+    const overview = await (await fetch(BASE + "overview")).text();
+    check(overview.includes("Open the console") && !/running an attack right now|every value is synthetic|all data is synthetic/i.test(overview),
+      "private overview describes an empty installation accurately");
 
     // Login form (logged out), phones first.
     for (const width of [320, 390, 1440]) {
@@ -299,6 +302,7 @@ async function main() {
     await firstLoad.route("**/orbit.js", async (route) => { await orbitGate; await route.continue(); });
     const orbitRequested = firstLoad.waitForRequest("**/orbit.js");
     await firstLoad.goto(BASE, { waitUntil: "domcontentloaded" });
+    await firstLoad.getByRole("button", { name: "Map details" }).click();
     await orbitRequested;
     const flatMap = firstLoad.locator("#map svg.worldmap");
     await flatMap.waitFor({ state: "attached" });
@@ -642,6 +646,11 @@ async function main() {
       await show(page, "hunt");
       check(await page.locator("button:has-text('Promote to detection…')").count() === 0, "viewer: no promote button on saved searches");
       check(await page.locator("#masked-pill").count() === 0, "viewer: no Masked view pill while viewer_masking is off (the default)");
+      await page.goto(BASE + "#account");
+      await page.reload();
+      await page.getByRole("heading", { name: "Your sessions" }).waitFor();
+      check(await page.getByRole("heading", { name: "Two-factor sign-in" }).isVisible(),
+        "password viewer retains account security on direct entry");
       check(!errors.length, `viewer: no JS errors${errors.length ? `: ${errors.join(" | ")}` : ""}`);
       await ctx.close();
     }
@@ -663,9 +672,17 @@ async function checkPublicDemo(browser) {
   const demo = startServer(port, { SIEM_PUBLIC_DEMO: "1" });
   try {
     await waitReady(base);
-    for (const width of [320, 390, 1440]) {
+    const seed = await browser.newContext();
+    try {
+      const login = await seed.request.post(base + "api/auth/login", { data: { username: "admin", password: ADMIN_PW } });
+      const loaded = await seed.request.post(base + "api/demo/load", {
+        headers: { "X-CSRF-Token": (await login.json()).csrf_token }, data: {},
+      });
+      if (!loaded.ok()) throw Error(`Demo fixture failed (${loaded.status()})`);
+    } finally { await seed.close(); }
+    for (const width of [320, 390, 1280, 1440, 2560]) {
       console.log(`\n== ${width}px, public demo landing ==`);
-      const height = width === 320 ? 568 : width === 390 ? 844 : 900;
+      const height = width === 320 ? 568 : width === 390 ? 844 : width === 2560 ? 1440 : 900;
       const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: width < 761 });
       const page = await ctx.newPage();
       const errors = [];
@@ -679,6 +696,50 @@ async function checkPublicDemo(browser) {
       check(page.url().endsWith("#dashboard") && (await page.textContent("#who-name")).includes("read-only"),
         `${width}px a signed-out visit lands straight inside the read-only console`);
       check(demoPosts === 1, `${width}px one password-free demo session is opened (${demoPosts})`);
+
+      const combined = page.locator(".combined-view");
+      await combined.locator('.stage[data-render="globe"] canvas.orbit-surface').waitFor();
+      await page.waitForFunction(() => {
+        const canvas = document.querySelector(".stage-halo");
+        if (!canvas?.width || !canvas.height) return false;
+        const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+        return pixels.some((value, index) => index % 4 === 3 && value > 100);
+      });
+      check(await combined.getByRole("link", { name: "Open full graph" }).isVisible(),
+        `${width}px populated dashboard draws graph nodes with the globe and exposes the full graph`);
+      if (process.env.UI_SCREENSHOTS) {
+        await page.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `dashboard-${width}.png`) });
+      }
+      const snapshot = await (await page.request.get(base + "api/dashboard/investigation")).json();
+      const incidents = snapshot.graph.nodes.filter(node => node.type === "incident");
+      const nextIncident = combined.getByRole("button", { name: "Next incident" });
+      const incidentLink = combined.getByRole("link", { name: /Incident #/ });
+      let linked = false;
+      for (const _ of incidents) {
+        await nextIncident.click();
+        const city = await combined.getByRole("status").textContent();
+        const href = await incidentLink.getAttribute("href");
+        linked = snapshot.arcs.some(arc => arc.city === city && href === `#incidents/${arc.incident}`);
+        if (linked) break;
+      }
+      check(linked, `${width}px selected city links to its incident in the investigation graph`);
+      await incidentLink.click();
+      await page.locator("#view h1").first().waitFor();
+      await page.goBack();
+      await combined.getByRole("link", { name: "Open full graph" }).click();
+      await page.locator(".graph-stage canvas").first().waitFor();
+      await page.goto("about:blank");
+      await page.goto(base + "#account");
+      await page.waitForURL("**/#dashboard");
+      check(demoPosts === 1, `${width}px existing demo session returns from Account without a new session`);
+      if (width === 2560) {
+        for (const resized of [768, 1920, 3440, 3840]) {
+          await page.setViewportSize({ width: resized, height });
+          await combined.getByRole("link", { name: "Open full graph" }).waitFor();
+          await auditView(page, "resized dashboard", resized);
+        }
+        await page.setViewportSize({ width, height });
+      }
 
       // The overview link and the Powered by Artery credit live on the console chrome (the More sheet on phones).
       const chrome = await page.evaluate(() => ({
@@ -695,6 +756,16 @@ async function checkPublicDemo(browser) {
         check(await page.isVisible("#strip .strip-home"), `${width}px the status strip carries the Watchpost logo`);
       }
 
+      if (width <= 400) {
+        const more = page.locator("#tab-more");
+        await more.click();
+        check(await page.evaluate(() => document.activeElement.matches("#nav button") && document.activeElement.checkVisibility()),
+          `${width}px More focuses a visible tool`);
+        await page.locator('#tabbar button[data-view="dashboard"]').click();
+        check(await more.getAttribute("aria-expanded") === "false" && !await page.locator("#main").evaluate(node => node.inert),
+          `${width}px tapping the current tab closes More and restores the dashboard`);
+        await more.click();
+      }
       // Sign out opens the operator sign-in card; Back returns to the live console with a fresh demo session.
       await page.click("#logout");
       await page.waitForSelector("#login-view:not([hidden])");

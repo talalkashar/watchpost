@@ -275,17 +275,17 @@ def _consume_slot(conn, user_id, attempt, challenge=None):
                         " AND challenge IS ? AND expires_at > ?", (user_id, attempt, challenge, now_iso())).rowcount
 
 
-def _start_session(conn, user, ttl_seconds, detail=None, *, reset_failures=True):
-    if reset_failures:
+def _start_session(conn, user, ttl_seconds, detail=None, *, public_demo=False):
+    if not public_demo:
         conn.execute("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?", (user["id"],))
     token = secrets.token_urlsafe(32)
     csrf = secrets.token_urlsafe(24)
     created = now_iso()
     conn.execute(
-        "INSERT INTO sessions(token_hash, user_id, csrf_token, created_at, expires_at, sid, last_seen_at)"
-        " VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO sessions(token_hash, user_id, csrf_token, created_at, expires_at, sid, last_seen_at, public_demo)"
+        " VALUES (?,?,?,?,?,?,?,?)",
         (sha256(token), user["id"], csrf, created, iso(utcnow() + timedelta(seconds=ttl_seconds)),
-         secrets.token_hex(8), created),
+         secrets.token_hex(8), created, public_demo),
     )
     conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now_iso(),))
     audit(conn, user["username"], "login", None, detail)
@@ -307,7 +307,7 @@ def demo_session(conn, ttl_seconds):
         if user is None or user["role"] != "viewer" or user["disabled"] or user["totp_secret"]:
             raise AuthError("not found", 404)
         return _start_session(conn, user, min(ttl_seconds, DEMO_SESSION_MAX_SECONDS), {"via": "public_demo"},
-                              reset_failures=False)
+                              public_demo=True)
 
 
 # Same cap as create-user. A longer value is never passed to PBKDF2.
@@ -477,7 +477,7 @@ def session_user(conn, token):
     if not token:
         return None
     row = conn.execute(
-        "SELECT u.username, u.role, u.disabled, s.csrf_token, s.expires_at, s.sid, s.last_seen_at FROM sessions s"
+        "SELECT u.username, u.role, u.disabled, s.csrf_token, s.expires_at, s.sid, s.last_seen_at, s.public_demo FROM sessions s"
         " JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
         (sha256(token),),
     ).fetchone()
@@ -487,8 +487,11 @@ def session_user(conn, token):
     if not row["last_seen_at"] or \
             (now - parse_iso(row["last_seen_at"])).total_seconds() >= SESSION_SEEN_INTERVAL_SECONDS:
         conn.execute("UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?", (iso(now), sha256(token)))
-    return {"username": row["username"], "role": row["role"], "csrf": row["csrf_token"], "via": "session",
+    user = {"username": row["username"], "role": row["role"], "csrf": row["csrf_token"], "via": "session",
             "sid": row["sid"]}
+    if row["public_demo"]:
+        user["public_demo"] = True
+    return user
 
 
 # --- TOTP enrollment ------------------------------------------------------------------------

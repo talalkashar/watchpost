@@ -132,7 +132,7 @@ async function api(path, { method = "GET", body, raw, contentType, allow = [] } 
   const res = await fetch(path, { method, headers, body: payload, credentials: "same-origin" });
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
-  if (res.status === 401 && path !== "/api/auth/login" && path !== "/api/auth/mfa") { showLogin(); throw new Error("Session expired"); }
+  if (res.status === 401 && path !== "/api/auth/me" && path !== "/api/auth/login" && path !== "/api/auth/mfa") { showLogin(); throw new Error("Session expired"); }
   if (!res.ok && res.status !== 207 && !allow.includes(res.status)) {
     const err = new Error((data && data.error) || `HTTP ${res.status}`);
     err.status = res.status; err.data = data;
@@ -208,6 +208,7 @@ function openModal(trigger = document.activeElement) {
 
 // ---------- auth ----------
 function showLogin() {
+  Dash.unmount();
   graphModule?.unmount();
   viewRevision++;
   state.focusSearch = false;
@@ -227,7 +228,7 @@ function showLogin() {
 // POST /api/auth/demo opens a password-free viewer session and the dashboard appears. Any other server
 // answers 404 and we show the ordinary sign-in card instead; that answer is remembered in landingOff.
 // "#signin" is the sign-in card's own history entry, so Back returns to the live console.
-let landingOff = false, consoleOn = false;
+let landingOff = false, consoleOn = false, demoEntry = null;
 function signInCard() {
   document.documentElement.classList.remove("wp-deciding");
   $("#landing-back").hidden = landingOff;
@@ -246,7 +247,7 @@ function showLanding() {
     }
     return route();
   }
-  autoEnterDemo();
+  if (!demoEntry) demoEntry = autoEnterDemo().finally(() => { demoEntry = null; });
 }
 async function autoEnterDemo() {
   try {
@@ -375,6 +376,7 @@ function mfaStep(mfaToken) {
 
 function onLogin(data) {
   state.user = data.user; state.csrf = data.csrf_token;
+  state.demoSession = data.demo_session === true;
   $("#login-view").hidden = true;
   const { username, role } = data.user;
   const name = role === "viewer" && username === "viewer" ? "Viewer" : username;
@@ -382,6 +384,7 @@ function onLogin(data) {
   $("#masked-pill")?.remove();
   if (data.masked) $("#who-name").after(el("span", { class: "pill tag", id: "masked-pill", title: "Masked view: usernames and internal IP addresses are shown as consistent pseudonyms (user-…, internal-…). Public IPs are not masked. Filters and pivots on a pseudonym still work." }, "Masked view"));
   document.querySelectorAll("#nav [data-role]").forEach((b) => { b.hidden = !can(b.dataset.role); });
+  $('#nav [data-view="account"]').hidden = state.demoSession;
   homeLinks();
   route();  // shows the console (the demo viewer lands on the dashboard like any other user)
 }
@@ -410,7 +413,10 @@ function setMenu(open) {
   more.setAttribute("aria-expanded", String(open));
   more.querySelector(".tab-label").textContent = open ? "Close" : moreLabel;
   // Focus the current tool when it lives in the sheet (that also scrolls it into view), else the first one.
-  if (sheet && !wasOpen) (rail.querySelector("#nav button[aria-current=page]:not([hidden])") || rail.querySelector("#nav button:not([hidden])"))?.focus();
+  if (sheet && !wasOpen) {
+    const tools = [...rail.querySelectorAll("#nav button")].filter(button => button.getClientRects().length);
+    (tools.find(button => button.hasAttribute("aria-current")) || tools[0])?.focus();
+  }
   if (!open && wasOpen && rail.contains(document.activeElement)) more.focus();
 }
 function setTabbar(on) { $("#tabbar").hidden = !on; if (!on) setMenu(false); }
@@ -427,7 +433,7 @@ function buildTabbar() {
   }
   for (const view of CORE_VIEWS) {
     const src = $(`#nav button[data-view="${view}"]`);
-    const b = el("button", { type: "button", "data-view": view, onclick: () => go(view) },
+    const b = el("button", { type: "button", "data-view": view, onclick: () => { setMenu(false); go(view); } },
       src.querySelector("svg").cloneNode(true), el("span", { class: "tab-label" }, src.textContent.trim()));
     bar.append(b);
   }
@@ -481,9 +487,9 @@ function backLink(fallbackHash, fallbackLabel) {
   return label ? el("a", { href: from }, `← ${label}`) : el("a", { href: fallbackHash }, fallbackLabel);
 }
 
-// A read-only viewer has no account or admin page. Send them to the dashboard and say why.
+// The shared password-free session has no personal account settings.
 function viewerRedirect() {
-  if (state.user?.role !== "viewer") return false;
+  if (!state.demoSession) return false;
   toast("Read-only demo: account and admin are hidden");
   setTimeout(() => { history.replaceState(null, "", "#dashboard"); route(); });
   return true;
