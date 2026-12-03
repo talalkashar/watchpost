@@ -22,3 +22,7 @@ for (const source of document.getElementById("console-scripts").content.querySel
   script.src = source.getAttribute("src");
   document.head.append(script);
 }
+
+// Load the graph module and its dependencies while the console starts on a direct graph visit.
+// The route still handles import errors and fetches graph data after session setup.
+if (/^#graph(?:\/|$)/.test(location.hash)) import("./graph.js").catch(() => {});
