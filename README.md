@@ -11,9 +11,17 @@ git clone --depth 1 https://github.com/talalkashar/watchpost.git &&
   cd watchpost && ./start.sh --demo
 ```
 
-![Watchpost alert explaining why 15 failed SSH logins from one address crossed the detection threshold](docs/screenshots/ssh-alert.png)
+The demo reads the bundled log into an in-memory SQLite database. The first three lines show what made it through the parser.
 
-The command reads the bundled synthetic SSH log into SQLite in memory. Expect **19 accepted records, one rejected line and two alerts**. One rule counts failures from the address, the other counts failures against the root account. Each run starts fresh and needs no login or running server.
+```text
+samples/auth.log (synthetic)
+19 accepted | 1 rejected | alerts: 2
+Record 19: line is not in syslog format
+```
+
+Read the two alerts below that summary. One counts 12 failures against `root`. The other counts 15 from the same address across several accounts. Each run starts fresh.
+
+![Watchpost alert explaining why 15 failed SSH logins from one address crossed the detection threshold](docs/screenshots/ssh-alert.png)
 
 The hosted demo opens directly on the read-only dashboard. Allow time for the service to wake up. [Try the hosted console](https://watchpost-nxxu.onrender.com).
 
