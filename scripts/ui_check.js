@@ -169,6 +169,72 @@ async function checkGraphIncident(page, width, incidentId, secondaryTouch) {
   ok(`${width}px selected graph incident opens its details`);
 }
 
+async function checkRestoredGraph(ctx, width) {
+  const page = await ctx.newPage();
+  try {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => {
+      const proto = CanvasRenderingContext2D.prototype;
+      const { clearRect, drawImage } = proto;
+      proto.clearRect = function (...args) {
+        if (this.canvas.matches(".graph-canvas")) this.canvas.nodePaint = { finite: 0, invalid: 0 };
+        return clearRect.apply(this, args);
+      };
+      proto.drawImage = function (source, ...args) {
+        const result = drawImage.call(this, source, ...args);
+        // Node sprites share this canvas with the background dust tiles.
+        if (this.canvas.nodePaint && source.width === 96) {
+          this.canvas.nodePaint[args.every(Number.isFinite) ? "finite" : "invalid"]++;
+        }
+        return result;
+      };
+    });
+    await page.route(/\/api\/graph(?:\?before=42)?$/, route => {
+      const older = route.request().url().endsWith("before=42");
+      const nodes = [{ id: 0, type: "incident", ref: older ? 1 : 2, severity: "high", label: "Case" },
+        { id: 1, type: "alert", severity: "high", techniques: [], label: "Alert" }];
+      const edges = [{ type: "membership", source: 1, target: 0 }];
+      if (!older) {
+        nodes.push({ id: 2, type: "host", label: "Host" });
+        edges.push({ type: "evidence", source: 1, target: 2 });
+      }
+      return route.fulfill({ json: { nodes, edges, limited: !older, next_before: older ? null : 42 } });
+    });
+    const alerts = page.locator('.graph-type[data-type="alert"]');
+    async function expectPaint(nodes, links, label) {
+      const canvas = page.locator(".graph-canvas");
+      await canvas.scrollIntoViewIfNeeded();
+      await page.waitForFunction(({ nodes, links }) => {
+        const counts = [...document.querySelectorAll(".graph-counts b")].map(b => Number(b.textContent));
+        const paint = document.querySelector(".graph-canvas")?.nodePaint;
+        return counts[0] === nodes && counts[1] === links && paint && (paint.invalid || paint.finite === nodes);
+      }, { nodes, links }, { timeout: 5000 });
+      const paint = await canvas.evaluate(c => c.nodePaint);
+      check(paint.finite === nodes && paint.invalid === 0, `${width}px ${label} draws ${nodes} finite nodes (${paint.finite} finite, ${paint.invalid} invalid)`);
+    }
+    async function toggleAlerts() {
+      if (!await alerts.isVisible()) await page.locator(".graph-key summary").click();
+      await alerts.click();
+    }
+    await page.goto(BASE + "#graph");
+    await expectPaint(3, 2, "latest graph");
+    await toggleAlerts();
+    await expectPaint(2, 0, "isolated host and incident");
+    await show(page, "alerts");
+    await page.locator("#alert-filter-form").waitFor({ state: "attached" });
+    await show(page, "graph");
+    await expectPaint(2, 0, "restored filter");
+    await page.getByRole("link", { name: "Older alerts" }).click();
+    await page.getByRole("link", { name: "Latest alerts" }).waitFor();
+    await expectPaint(1, 0, "older filtered graph");
+    await toggleAlerts();
+    await expectPaint(2, 1, "older graph with Alerts re-enabled");
+    await page.getByRole("link", { name: "Latest alerts" }).click();
+    await page.getByRole("link", { name: "Older alerts" }).waitFor();
+    await expectPaint(3, 2, "latest graph with Alerts re-enabled");
+  } finally { await page.close(); }
+}
+
 // A coarse pointer wider than a phone still has to open details from the selected node.
 async function checkGraphTouch(browser, width, height, incidentId, gesture = "tap") {
   const { ctx, page, errors } = await login(browser, "admin", ADMIN_PW, width, {
@@ -417,6 +483,7 @@ async function main() {
         check(await page.isHidden("#nav") && page.url().endsWith("#events"), "choosing a view closes the sheet");
       }
       await checkGraphIncident(page, width, incidentId);
+      if (width === 390 || width === 1440) await checkRestoredGraph(ctx, width);
       if (width === 1440) await checkGraphIncident(page, width, incidentId, await ctx.newCDPSession(page));
       for (const v of views) {
         await show(page, v);
@@ -599,10 +666,11 @@ async function main() {
           requestAnimationFrame(frame);
         });
         observer.disconnect();
-        return { animated: samples.some((v) => v > 0 && v < 1), visible: Number(getComputedStyle(node).opacity) === 1,
+        return { animated: samples.some((v) => v > 0 && v < 1), opacity: Number(getComputedStyle(node).opacity),
           stable: node.offsetTop === before.top && node.offsetHeight === before.height, shifts };
       });
-      check(motion.animated && motion.visible, "scrolling reveals the panel and leaves it readable");
+      check(motion.animated && motion.opacity === 1,
+        `scrolling reveals the panel and leaves it readable (intermediate frame ${motion.animated}, final opacity ${motion.opacity})`);
       check(motion.stable && motion.shifts === 0, `reveal preserves layout (CLS ${motion.shifts})`);
       await page.evaluate(() => { history.replaceState(null, "", location.pathname); scrollTo(0, 600); });
       await page.reload();
