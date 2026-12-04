@@ -952,6 +952,26 @@ async function checkSavedMap(browser, base, width, height) {
 
 // The signed-out front door (SIEM_PUBLIC_DEMO=1): a visitor lands straight in the read-only console, the
 // Watchpost wordmark opens the overview page, and sign out reaches the operator card.
+// A two-core device starts on the flat map: the first view is called Map, and Enable 3D belongs to it alone.
+async function checkLowPowerMap(browser, base, width, height) {
+  const ctx = await browser.newContext({ viewport: { width, height } });
+  try {
+    await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, "hardwareConcurrency", { get: () => 2 }));
+    const page = await ctx.newPage();
+    await page.goto(base);
+    await page.waitForSelector("body.authed");
+    const stage = page.locator(".combined-view .investigation-stage");
+    const enable = stage.getByRole("button", { name: "Enable 3D" });
+    await enable.waitFor();
+    check(await stage.locator('[data-stage-mode="composite"]').textContent() === "Map",
+      `${width}px low-power map view is labelled Map, not Globe`);
+    await stage.getByRole("button", { name: "Graph", exact: true }).click();
+    check(!(await enable.isVisible()), `${width}px Enable 3D is hidden in the Graph view`);
+    await stage.getByRole("button", { name: "Map", exact: true }).click();
+    check(await enable.isVisible(), `${width}px Enable 3D returns with the map`);
+  } finally { await ctx.close(); }
+}
+
 async function checkPublicDemo(browser) {
   const port = Number(PORT) + 1;
   const base = `http://127.0.0.1:${port}/`;
@@ -973,6 +993,7 @@ async function checkPublicDemo(browser) {
       "    db.execute(\"UPDATE events SET severity=CASE WHEN src_ip LIKE '192.0.2.%' THEN 'critical' ELSE 'medium' END\")",
     ].join("\n"), path.join(demo.dir, "ui.db")]);
     for (const [width, height] of [[390, 844], [1280, 900], [2560, 1440]]) await checkSavedMap(browser, base, width, height);
+    for (const [width, height] of [[320, 568], [1440, 900]]) await checkLowPowerMap(browser, base, width, height);
     for (const width of [320, 390, 1280, 1440, 2560]) {
       console.log(`\n== ${width}px, public demo landing ==`);
       const height = width === 320 ? 568 : width === 390 ? 844 : width === 2560 ? 1440 : 900;
@@ -1009,12 +1030,45 @@ async function checkPublicDemo(browser) {
       check(!(await globeShown()), `${width}px the graph view hides the globe`);
       await combined.getByRole("button", { name: "Globe", exact: true }).click();
       check(!(await graphInk()) && await globeShown(), `${width}px switching back leaves no graph on the globe`);
+      if (width < 761) {
+        const clear = await combined.evaluate(view => {
+          const globe = view.querySelector(".stage-globe").getBoundingClientRect();
+          const toggle = view.querySelector(".stage-switch").getBoundingClientRect();
+          return globe.top >= toggle.bottom;
+        });
+        check(clear, `${width}px the phone globe starts below the Globe/Graph switch`);
+      }
+      await combined.getByRole("button", { name: "Graph", exact: true }).click();
+      await page.waitForTimeout(300);
+      const labelsApart = await combined.evaluate(view => {
+        const halo = view.querySelector(".stage-halo"), box = halo.getBoundingClientRect();
+        const t = view.querySelector(".stage-switch").getBoundingClientRect();
+        const boxes = [...JSON.parse(halo.dataset.labels || "[]"),
+          { x: t.left - box.left, y: t.top - box.top, w: t.width, h: t.height }];
+        const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+        return boxes.length > 1 && boxes.every((a, i) => boxes.every((b, j) => j <= i || !hit(a, b)));
+      });
+      check(labelsApart, `${width}px graph incident labels never overlap each other or the switch`);
+      if (process.env.UI_SCREENSHOTS) {
+        await page.locator("#p-map").screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `graph-${width}.png`) });
+      }
+      await page.locator("#p-map").getByRole("button", { name: "Map details" }).click();
+      await page.locator("#p-map").getByRole("button", { name: "Combined view" }).click();
+      await combined.locator('[data-stage-mode="graph"][aria-pressed="true"]').waitFor();
+      check(await page.locator(".investigation-stage").getAttribute("data-mode") === "graph",
+        `${width}px the Graph choice survives Map details`);
+      await show(page, "alerts");
+      await show(page, "dashboard");
+      await combined.locator('.investigation-stage[data-mode="graph"]').waitFor();
+      check(await combined.locator('[data-stage-mode="graph"]').getAttribute("aria-pressed") === "true",
+        `${width}px the Graph choice survives leaving and returning to the dashboard`);
+      await combined.getByRole("button", { name: "Globe", exact: true }).click();
       check(await combined.getByRole("link", { name: "Open full graph" }).isVisible(),
         `${width}px populated dashboard switches between globe and graph and exposes the full graph`);
       if (process.env.UI_SCREENSHOTS) {
         await page.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `dashboard-${width}.png`) });
       }
-      const expectedSurface = { 390: [372, 332], 1280: [598, 456], 2560: [1327, 646] }[width];
+      const expectedSurface = { 390: [372, 372], 1280: [598, 456], 2560: [1327, 646] }[width];
       if (expectedSurface) {
         const surface = await combined.locator(".investigation-stage").boundingBox();
         const canvas = await combined.locator(".stage-halo").boundingBox();
@@ -1045,6 +1099,12 @@ async function checkPublicDemo(browser) {
         if (linked) break;
       }
       check(linked, `${width}px selected city links to its incident in the investigation graph`);
+      const footerRows = await combined.evaluate(view => {
+        const top = sel => Math.round(view.querySelector(sel).getBoundingClientRect().top);
+        return top(".combined-tools a[href='#graph']") === top(".combined-tools > button:not([hidden])")
+          && view.querySelector(".combined-tools").getBoundingClientRect().height <= 110;  // two 44px rows, not three
+      });
+      check(width > 760 || footerRows, `${width}px the map footer keeps Next incident and Open full graph on one row with the incident link shown`);
       const incidentHash = await incidentLink.getAttribute("href");
       await incidentLink.click();
       await page.waitForURL(url => url.hash === incidentHash);

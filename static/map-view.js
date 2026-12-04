@@ -1,5 +1,8 @@
 "use strict";
 
+// The Globe/Graph choice outlives a rebuilt map panel (Map details, leaving the dashboard) for this page load.
+let investigationViewMode = "composite";
+
 // Graph edges index into the node array. Keep each visible route’s incident and
 // its evidence together, then reindex the surviving edges for the renderer.
 function investigationForView(pulse, severities) {
@@ -80,8 +83,12 @@ class AttackMapView {
       el("button", { type: "button", class: "stage-3d", hidden: true }, "Enable 3D"),
       // The stage wires these: the globe and the graph each get the whole surface, never both at once.
       el("div", { class: "stage-switch", role: "group", "aria-label": "Investigation view" },
-        el("button", { type: "button", "data-stage-mode": "composite", "aria-pressed": "true" }, "Globe"),
-        el("button", { type: "button", "data-stage-mode": "graph", "aria-pressed": "false" }, "Graph")));
+        el("button", { type: "button", "data-stage-mode": "composite", "aria-pressed": String(investigationViewMode === "composite") }, "Globe"),
+        el("button", { type: "button", "data-stage-mode": "graph", "aria-pressed": String(investigationViewMode === "graph") }, "Graph")));
+    on(this.combinedStage, "click", e => {
+      const chosen = e.target.closest("[data-stage-mode]")?.dataset.stageMode;
+      if (chosen) investigationViewMode = chosen;
+    });
     this.caseLink = el("a", { hidden: true });
     this.stageStatus = el("span", { role: "status" }, "Loading investigation…");
     this.retry = el("button", { type: "button", class: "ghost", hidden: true }, "Retry investigation");
@@ -158,7 +165,10 @@ class AttackMapView {
       if (!Array.isArray(pulse?.graph?.nodes) || !Array.isArray(pulse?.graph?.edges) || !Array.isArray(pulse.arcs)) {
         throw new Error("The investigation response was incomplete. Please try again.");
       }
-      this.composite ??= createStage(this.combinedStage, { onSelect: selection => this.showCase(selection) });
+      if (!this.composite) {
+        this.composite = createStage(this.combinedStage, { onSelect: selection => this.showCase(selection) });
+        this.composite.mode(investigationViewMode);
+      }
       this.pulse = pulse;
       this.renderInvestigation();
     } catch (error) {
