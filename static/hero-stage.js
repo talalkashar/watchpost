@@ -69,7 +69,7 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
   function projector() {
     const nodes = graph.nodes;
     // The Globe/Graph switch sits in the top band; fit the clusters below it.
-    const band = root.querySelector(".stage-switch") ? 52 : 0, h = height - band;
+    const band = root.querySelector(".stage-switch") ? 56 : 0, h = height - band;
     const f = fitFrame(nodes, width, h);
     const s = f.scale * zoom, ox = (f.left + f.right) / 2, oy = (f.top + f.bottom) / 2;
     return (n) => ({ x: width / 2 + (n.x - ox) * s, y: band + h / 2 + (n.y - oy) * s });
@@ -122,15 +122,28 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
       ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill();
     }
     ctx.globalAlpha = 1;
-    // Incident names, as on the Graph page.
+    // Incident names, as on the Graph page. The focused incident and then the biggest clusters claim space
+    // first; a name with no free spot (above, below or higher) is left out rather than drawn over another.
     ctx.font = "500 11px ui-monospace, Menlo, monospace";
-    for (const g of graph.groups) {
-      if (g.root.type !== "incident" || dimmed(g)) continue;
+    const taken = [...root.querySelectorAll(".stage-switch")].map(n => {
+      const r = n.getBoundingClientRect(), box = halo.getBoundingClientRect();
+      return { x: r.left - box.left - 4, y: r.top - box.top - 4, w: r.width + 8, h: r.height + 8 };
+    });
+    const named = graph.groups.filter(g => g.root.type === "incident" && !dimmed(g))
+      .sort((a, b) => (b.incident === incident) - (a.incident === incident) || b.members.length - a.members.length);
+    const drawn = [];
+    for (const g of named) {
       const p = pos.get(g.root), text = `Incident ${g.incident}`;
-      const w = ctx.measureText(text).width + 10, x = Math.min(width - w - 4, Math.max(4, p.x + 8)), y = Math.max(4, p.y - 22);
+      const w = ctx.measureText(text).width + 10, x = Math.min(width - w - 4, Math.max(4, p.x + 8));
+      const y = [p.y - 22, p.y + 6, p.y - 40].map(v => Math.min(height - 21, Math.max(4, v)))
+        .find(v => !taken.some(b => x < b.x + b.w + 3 && x + w + 3 > b.x && v < b.y + b.h + 3 && v + 20 > b.y));
+      if (y === undefined) continue;
+      taken.push({ x, y, w, h: 17 });
+      drawn.push({ x, y, w, h: 17 });
       ctx.fillStyle = "rgba(5,8,12,.78)"; ctx.beginPath(); ctx.roundRect(x, y, w, 17, 4); ctx.fill();
       ctx.fillStyle = "#f2f4f8"; ctx.fillText(text, x + 5, y + 12.5);
     }
+    halo.dataset.labels = JSON.stringify(drawn);  // read by the UI check
     const focus = incident !== null && graph.groups.find(g => g.incident === incident && g.root.type === "incident");
     if (focus) {
       ctx.strokeStyle = "#fff"; ctx.globalAlpha = .8; ctx.lineWidth = 1.2;
@@ -276,7 +289,10 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
     else { cancelAnimationFrame(raf); raf = 0; drawHalo(); }
     for (const b of root.querySelectorAll("[data-stage-mode]")) b.setAttribute("aria-pressed", String(b.dataset.stageMode === mode));
     const opt = root.querySelector(".stage-3d");
-    if (opt) opt.hidden = !(lowPower && !wantGlobe && !failed);
+    if (opt) opt.hidden = mode === "graph" || !(lowPower && !wantGlobe && !failed);
+    // Without WebGL (or before 3D is enabled on a low-power device) the first view is a flat map.
+    const first = root.querySelector('[data-stage-mode="composite"]');
+    if (first) first.textContent = orbit || (wantGlobe && !failed) ? "Globe" : "Map";
   }
 
   function resize() {

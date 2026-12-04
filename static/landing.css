@@ -58,7 +58,6 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 }
 .stage-caption span { display: inline; padding: 3px 7px; border-radius: 6px; background: rgb(5 8 12 / .72);
   -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.investigation-stage[data-mode="graph"] .stage-caption { right: 108px; }
 .stage-switch, .stage-camera { position: absolute; z-index: 4; bottom: 8px; display: flex; overflow: hidden;
   border: 1px solid var(--line-3); border-radius: 10px; background: rgb(8 8 9 / .7); }
 .stage-switch { left: 8px; }
@@ -172,9 +171,16 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
   border-top: 1px solid var(--hair); font-size: 13px; }
 .combined-tools [role="status"] { margin-right: auto; color: var(--muted); }
 @media (max-width: 760px) {
-  .combined-view .investigation-stage { flex: none; height: clamp(290px, 85vw, 400px); }
+  .combined-view .investigation-stage { flex: none; height: clamp(330px, calc(85vw + 40px), 440px); }
+  /* The globe gets the area below the Globe/Graph switch, so its edge, ticks and arcs never pass under it. */
+  .combined-view .stage-globe { top: 56px; height: calc(100% - 56px); }
   .combined-tools a { display: inline-flex; align-items: center; min-height: 44px; }
   .combined-tools a[hidden] { display: none; }
-  .combined-tools [role="status"] { flex-basis: 100%; padding-top: 4px; }
+  /* Two fixed rows: the status with its incident link, then Next incident with Open full graph. */
+  .combined-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; }
+  .combined-tools [role="status"] { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .combined-tools > a[href^="#incidents/"] { grid-column: 2; grid-row: 1; }
+  .combined-tools > button { grid-column: 1; justify-self: start; }
+  .combined-tools > a[href="#graph"] { grid-column: 2; grid-row: 2; }
   #p-map .ph button, .combined-tools button { min-height: 44px; }
 }

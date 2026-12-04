@@ -538,9 +538,6 @@ export async function createOrbit(stage, gl, { select, drag, lost, overheadChang
       },
       fly(r) { setTactical(false); flyTo(r, Math.max(Math.min(targetZoom, 2), 1.6)); },
       highlight(city) { selected = city; invalidate(); },
-      // Where a place sits on screen now, and the globe's disc. Read-only; used by the landing stage.
-      screen(loc) { return project(position(loc)); },
-      disc() { return { cx, cy, radius }; },
       pulse(loc, dest, sev) {
         if (active && running && flashes.length < 16) flashes.push({ path: track(loc,dest), sev, weight: 1.6, start: phase });
       },
