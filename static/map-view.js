@@ -77,7 +77,11 @@ class AttackMapView {
       el("canvas", { class: "stage-halo", "aria-hidden": "true" }),
       el("div", { class: "stage-flat" }),
       el("div", { class: "stage-globe" }, el("span", { class: "orbit-bearing", "aria-hidden": "true" })),
-      el("button", { type: "button", class: "stage-3d", hidden: true }, "Enable 3D"));
+      el("button", { type: "button", class: "stage-3d", hidden: true }, "Enable 3D"),
+      // The stage wires these: the globe and the graph each get the whole surface, never both at once.
+      el("div", { class: "stage-switch", role: "group", "aria-label": "Investigation view" },
+        el("button", { type: "button", "data-stage-mode": "composite", "aria-pressed": "true" }, "Globe"),
+        el("button", { type: "button", "data-stage-mode": "graph", "aria-pressed": "false" }, "Graph")));
     this.caseLink = el("a", { hidden: true });
     this.stageStatus = el("span", { role: "status" }, "Loading investigation…");
     this.retry = el("button", { type: "button", class: "ghost", hidden: true }, "Retry investigation");

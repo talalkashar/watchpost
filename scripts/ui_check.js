@@ -992,14 +992,25 @@ async function checkPublicDemo(browser) {
 
       const combined = page.locator(".combined-view");
       await combined.locator('.investigation-stage[data-render="globe"] canvas.orbit-surface').waitFor();
-      await page.waitForFunction(() => {
+      const graphInk = () => page.evaluate(() => {
         const canvas = document.querySelector(".stage-halo");
         if (!canvas?.width || !canvas.height) return false;
         const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
         return pixels.some((value, index) => index % 4 === 3 && value > 100);
       });
+      const globeShown = () => combined.locator(".stage-globe").evaluate(node => getComputedStyle(node).visibility === "visible");
+      check(!(await graphInk()) && await globeShown(), `${width}px the globe view draws no graph around the globe`);
+      await combined.getByRole("button", { name: "Graph", exact: true }).click();
+      await page.waitForFunction(() => {
+        const canvas = document.querySelector(".stage-halo");
+        const pixels = canvas?.width ? canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data : [];
+        return pixels.some((value, index) => index % 4 === 3 && value > 100);
+      });
+      check(!(await globeShown()), `${width}px the graph view hides the globe`);
+      await combined.getByRole("button", { name: "Globe", exact: true }).click();
+      check(!(await graphInk()) && await globeShown(), `${width}px switching back leaves no graph on the globe`);
       check(await combined.getByRole("link", { name: "Open full graph" }).isVisible(),
-        `${width}px populated dashboard draws graph nodes with the globe and exposes the full graph`);
+        `${width}px populated dashboard switches between globe and graph and exposes the full graph`);
       if (process.env.UI_SCREENSHOTS) {
         await page.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `dashboard-${width}.png`) });
       }
