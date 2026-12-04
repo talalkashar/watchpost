@@ -33,7 +33,7 @@ const Graph = (() => {
     }
   }
 
-  async function open(before) {
+  async function open(before, { incident } = {}) {
     const request = new AbortController();
     dispose = () => request.abort();
     const url = before ? "/api/graph?before=" + encodeURIComponent(before) : "/api/graph";
@@ -477,6 +477,7 @@ const Graph = (() => {
         }
       }
       ctx.globalAlpha = 1;
+      canvas.dataset.labels = JSON.stringify(areas.map(a => [Math.round(a.x), Math.round(a.y), Math.round(a.w)]));
     }
 
     function requestDraw() {
@@ -621,9 +622,16 @@ const Graph = (() => {
       if (severities.includes(saved.severity)) severity = saved.severity;
       if (Array.isArray(saved.types)) for (const t of Object.keys(types)) if (!saved.types.includes(t)) shownTypes.delete(t);
     }
+    // "Open full graph" from the dashboard names an incident: show it even if a saved filter hid it.
+    const target = incident == null ? null : nodes.find(n => n.type === "incident" && n.ref === incident);
+    if (target) {
+      if (severity !== "all" && target.severity !== severity) severity = "all";
+      shownTypes.add("incident");
+    }
     update(); resize();
+    if (target && bounds) focusNode(target);
     // The absolute scale is kept: the layout is still settling, and refreshBounds holds scale * zoom steady.
-    if (saved && !saved.fit && bounds && [saved.scale, saved.cx, saved.cy].every(Number.isFinite)) {
+    else if (saved && !saved.fit && bounds && [saved.scale, saved.cx, saved.cy].every(Number.isFinite)) {
       followingFit = false;
       cx = saved.cx; cy = saved.cy;
       setZoom(clamp(saved.scale / scale, 1, bounds.maxZoom)); constrain(); requestDraw();

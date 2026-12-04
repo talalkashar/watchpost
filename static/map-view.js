@@ -1,8 +1,5 @@
 "use strict";
 
-// The Globe/Graph choice outlives a rebuilt map panel (Map details, leaving the dashboard) for this page load.
-let investigationViewMode = "composite";
-
 // Graph edges index into the node array. Keep each visible route’s incident and
 // its evidence together, then reindex the surviving edges for the renderer.
 function investigationForView(pulse, severities) {
@@ -77,19 +74,12 @@ class AttackMapView {
     on(narrow, "change", () => { this.legend.open = !narrow.matches; });
     const metric = (label, id) => el("div", {}, el("dt", {}, label), el("dd", { id }, "—"));
     this.combinedStage = el("div", { class: "investigation-stage" },
-      el("canvas", { class: "stage-halo", "aria-hidden": "true" }),
       el("div", { class: "stage-flat" }),
       el("div", { class: "stage-globe" }, el("span", { class: "orbit-bearing", "aria-hidden": "true" })),
-      el("button", { type: "button", class: "stage-3d", hidden: true }, "Enable 3D"),
-      // The stage wires these: the globe and the graph each get the whole surface, never both at once.
-      el("div", { class: "stage-switch", role: "group", "aria-label": "Investigation view" },
-        el("button", { type: "button", "data-stage-mode": "composite", "aria-pressed": String(investigationViewMode === "composite") }, "Globe"),
-        el("button", { type: "button", "data-stage-mode": "graph", "aria-pressed": String(investigationViewMode === "graph") }, "Graph")));
-    on(this.combinedStage, "click", e => {
-      const chosen = e.target.closest("[data-stage-mode]")?.dataset.stageMode;
-      if (chosen) investigationViewMode = chosen;
-    });
+      el("button", { type: "button", class: "stage-3d", hidden: true }, "Enable 3D"));
     this.caseLink = el("a", { hidden: true });
+    // The one graph is the Graph page; with an incident selected it opens focused on that incident.
+    this.graphLink = el("a", { href: "#graph" }, "Open full graph");
     this.stageStatus = el("span", { role: "status" }, "Loading investigation…");
     this.retry = el("button", { type: "button", class: "ghost", hidden: true }, "Retry investigation");
     on(this.retry, "click", () => this.loadInvestigation(true));
@@ -100,8 +90,7 @@ class AttackMapView {
     this.card = panel("p-map", "Investigation map", [this.detailToggle,
       el("div", { class: "orbit-modes", role: "group", "aria-label": "Map projection" }, this.globeButton, this.flatButton)],
       el("div", { class: "combined-view" }, this.combinedStage,
-        el("div", { class: "combined-tools" }, this.stageStatus, this.retry, this.caseLink, this.nextCase,
-          el("a", { href: "#graph" }, "Open full graph"))),
+        el("div", { class: "combined-tools" }, this.stageStatus, this.retry, this.caseLink, this.nextCase, this.graphLink)),
       el("div", { class: "orbit-main" }, el("div", { class: "orbit-view" }, this.stage, cameraTools), this.side),
       el("dl", { class: "orbit-metrics" }, metric("Mapped arcs", "map-count"), metric("Events/min", "map-rate"),
         metric("Last event", "map-last"), metric("UTC clock", "map-clock")),
@@ -165,10 +154,7 @@ class AttackMapView {
       if (!Array.isArray(pulse?.graph?.nodes) || !Array.isArray(pulse?.graph?.edges) || !Array.isArray(pulse.arcs)) {
         throw new Error("The investigation response was incomplete. Please try again.");
       }
-      if (!this.composite) {
-        this.composite = createStage(this.combinedStage, { onSelect: selection => this.showCase(selection) });
-        this.composite.mode(investigationViewMode);
-      }
+      this.composite ??= createStage(this.combinedStage, { onSelect: selection => this.showCase(selection) });
       this.pulse = pulse;
       this.renderInvestigation();
     } catch (error) {
@@ -191,14 +177,16 @@ class AttackMapView {
     if (!this.composite || !this.pulse) return;
     const pulse = investigationForView(this.pulse, this.severities);
     this.composite.data(pulse);
-    this.overviewText = `${pulse.arcs.length} routes · ${pulse.graph.nodes.length} graph nodes`;
-    this.nextCase.disabled = !pulse.graph.nodes.some(n => n.type === "incident");
+    const incidents = pulse.graph.nodes.filter(n => n.type === "incident").length;
+    this.overviewText = `${pulse.arcs.length} routes · ${incidents} incident${incidents === 1 ? "" : "s"}`;
+    this.nextCase.disabled = !incidents;
     this.showCase(this.composite.selection());
   }
 
   showCase({ incident, city }) {
     this.stageStatus.textContent = city || this.overviewText;
     this.caseLink.hidden = incident == null;
+    this.graphLink.href = incident != null ? `#graph/incident/${incident}` : "#graph";
     if (incident != null) {
       this.caseLink.href = `#incidents/${incident}`;
       this.caseLink.textContent = `Incident #${incident}`;

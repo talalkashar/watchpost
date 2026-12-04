@@ -952,7 +952,7 @@ async function checkSavedMap(browser, base, width, height) {
 
 // The signed-out front door (SIEM_PUBLIC_DEMO=1): a visitor lands straight in the read-only console, the
 // Watchpost wordmark opens the overview page, and sign out reaches the operator card.
-// A two-core device starts on the flat map: the first view is called Map, and Enable 3D belongs to it alone.
+// A two-core device starts on the flat map with Enable 3D, and the dashboard offers no graph view of its own.
 async function checkLowPowerMap(browser, base, width, height) {
   const ctx = await browser.newContext({ viewport: { width, height } });
   try {
@@ -963,12 +963,10 @@ async function checkLowPowerMap(browser, base, width, height) {
     const stage = page.locator(".combined-view .investigation-stage");
     const enable = stage.getByRole("button", { name: "Enable 3D" });
     await enable.waitFor();
-    check(await stage.locator('[data-stage-mode="composite"]').textContent() === "Map",
-      `${width}px low-power map view is labelled Map, not Globe`);
-    await stage.getByRole("button", { name: "Graph", exact: true }).click();
-    check(!(await enable.isVisible()), `${width}px Enable 3D is hidden in the Graph view`);
-    await stage.getByRole("button", { name: "Map", exact: true }).click();
-    check(await enable.isVisible(), `${width}px Enable 3D returns with the map`);
+    check(await stage.getAttribute("data-render") === "flat" && await stage.locator(".stage-flat svg").isVisible(),
+      `${width}px low-power dashboard shows the flat map`);
+    check(await stage.locator(".stage-switch, [data-stage-mode], .stage-halo").count() === 0,
+      `${width}px low-power dashboard has no Map/Graph switch`);
   } finally { await ctx.close(); }
 }
 
@@ -1013,65 +1011,26 @@ async function checkPublicDemo(browser) {
 
       const combined = page.locator(".combined-view");
       await combined.locator('.investigation-stage[data-render="globe"] canvas.orbit-surface').waitFor();
-      const graphInk = () => page.evaluate(() => {
-        const canvas = document.querySelector(".stage-halo");
-        if (!canvas?.width || !canvas.height) return false;
-        const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
-        return pixels.some((value, index) => index % 4 === 3 && value > 100);
-      });
-      const globeShown = () => combined.locator(".stage-globe").evaluate(node => getComputedStyle(node).visibility === "visible");
-      check(!(await graphInk()) && await globeShown(), `${width}px the globe view draws no graph around the globe`);
-      await combined.getByRole("button", { name: "Graph", exact: true }).click();
-      await page.waitForFunction(() => {
-        const canvas = document.querySelector(".stage-halo");
-        const pixels = canvas?.width ? canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data : [];
-        return pixels.some((value, index) => index % 4 === 3 && value > 100);
-      });
-      check(!(await globeShown()), `${width}px the graph view hides the globe`);
-      await combined.getByRole("button", { name: "Globe", exact: true }).click();
-      check(!(await graphInk()) && await globeShown(), `${width}px switching back leaves no graph on the globe`);
-      if (width < 761) {
-        const clear = await combined.evaluate(view => {
-          const globe = view.querySelector(".stage-globe").getBoundingClientRect();
-          const toggle = view.querySelector(".stage-switch").getBoundingClientRect();
-          return globe.top >= toggle.bottom;
-        });
-        check(clear, `${width}px the phone globe starts below the Globe/Graph switch`);
-      }
-      await combined.getByRole("button", { name: "Graph", exact: true }).click();
-      await page.waitForTimeout(300);
-      const labelsApart = await combined.evaluate(view => {
-        const halo = view.querySelector(".stage-halo"), box = halo.getBoundingClientRect();
-        const t = view.querySelector(".stage-switch").getBoundingClientRect();
-        const boxes = [...JSON.parse(halo.dataset.labels || "[]"),
-          { x: t.left - box.left, y: t.top - box.top, w: t.width, h: t.height }];
-        const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-        return boxes.length > 1 && boxes.every((a, i) => boxes.every((b, j) => j <= i || !hit(a, b)));
-      });
-      check(labelsApart, `${width}px graph incident labels never overlap each other or the switch`);
-      if (process.env.UI_SCREENSHOTS) {
-        await page.locator("#p-map").screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `graph-${width}.png`) });
-      }
+      // One graph: the dashboard shows the globe alone, and the Graph page is the only graph.
+      check(await combined.locator(".stage-switch, [data-stage-mode], .stage-halo").count() === 0,
+        `${width}px the dashboard map has no Globe/Graph switch and no graph layer`);
+      const globeShown = await page.waitForFunction(() => {
+        const node = document.querySelector(".combined-view .stage-globe");
+        return node && getComputedStyle(node).visibility === "visible" && Number(getComputedStyle(node).opacity) > .9;
+      }, null, { timeout: 5000 }).then(() => true, () => false);
+      check(globeShown, `${width}px the dashboard map shows the globe`);
       await page.locator("#p-map").getByRole("button", { name: "Map details" }).click();
       await page.locator("#p-map").getByRole("button", { name: "Combined view" }).click();
-      await combined.locator('[data-stage-mode="graph"][aria-pressed="true"]').waitFor();
-      check(await page.locator(".investigation-stage").getAttribute("data-mode") === "graph",
-        `${width}px the Graph choice survives Map details`);
-      await show(page, "alerts");
-      await show(page, "dashboard");
-      await combined.locator('.investigation-stage[data-mode="graph"]').waitFor();
-      check(await combined.locator('[data-stage-mode="graph"]').getAttribute("aria-pressed") === "true",
-        `${width}px the Graph choice survives leaving and returning to the dashboard`);
-      await combined.getByRole("button", { name: "Globe", exact: true }).click();
+      await combined.locator('.investigation-stage[data-render="globe"]').waitFor();
       check(await combined.getByRole("link", { name: "Open full graph" }).isVisible(),
-        `${width}px populated dashboard switches between globe and graph and exposes the full graph`);
+        `${width}px the populated dashboard globe links to the full graph`);
       if (process.env.UI_SCREENSHOTS) {
         await page.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `dashboard-${width}.png`) });
       }
-      const expectedSurface = { 390: [372, 372], 1280: [598, 456], 2560: [1327, 646] }[width];
+      const expectedSurface = { 390: [372, 332], 1280: [598, 456], 2560: [1327, 646] }[width];
       if (expectedSurface) {
         const surface = await combined.locator(".investigation-stage").boundingBox();
-        const canvas = await combined.locator(".stage-halo").boundingBox();
+        const canvas = await combined.locator(".stage-globe").boundingBox();
         // Allow font and scrollbar differences while catching collapsed or viewport-sized maps.
         check(surface && canvas && Math.abs(surface.width - expectedSurface[0]) <= expectedSurface[0] * .1
           && Math.abs(surface.height - expectedSurface[1]) <= expectedSurface[1] * .1
@@ -1101,7 +1060,7 @@ async function checkPublicDemo(browser) {
       check(linked, `${width}px selected city links to its incident in the investigation graph`);
       const footerRows = await combined.evaluate(view => {
         const top = sel => Math.round(view.querySelector(sel).getBoundingClientRect().top);
-        return top(".combined-tools a[href='#graph']") === top(".combined-tools > button:not([hidden])")
+        return top(".combined-tools a[href^='#graph']") === top(".combined-tools > button:not([hidden])")
           && view.querySelector(".combined-tools").getBoundingClientRect().height <= 110;  // two 44px rows, not three
       });
       check(width > 760 || footerRows, `${width}px the map footer keeps Next incident and Open full graph on one row with the incident link shown`);
@@ -1116,8 +1075,32 @@ async function checkPublicDemo(browser) {
       await page.waitForURL(url => url.hash === incidentHash);
       await page.getByRole("link", { name: "← Dashboard", exact: true }).click();
       check(new URL(page.url()).hash === "#dashboard", `${width}px the second Back link returns to Dashboard`);
-      await combined.getByRole("link", { name: "Open full graph" }).click();
-      await page.locator(".graph-stage canvas").first().waitFor();
+      // The map's graph link carries the selected incident, and the Graph page opens focused on it.
+      await nextIncident.click();
+      const chosen = (await incidentLink.getAttribute("href")).split("/")[1];
+      const fullGraph = combined.getByRole("link", { name: "Open full graph" });
+      check(await fullGraph.getAttribute("href") === `#graph/incident/${chosen}`,
+        `${width}px Open full graph carries the selected incident #${chosen}`);
+      await fullGraph.click();
+      await page.locator("canvas.graph-canvas").waitFor();
+      await page.waitForFunction(n => {
+        const tip = document.querySelector(".graph-tip");
+        return tip && !tip.hidden && tip.textContent.includes(`Incident #${n}`);
+      }, chosen, { timeout: 5000 }).then(() => true, () => false).then(ok =>
+        check(ok, `${width}px the Graph page opens with incident #${chosen} selected`));
+      // Labels appear once the graph has bloomed in; the boxes are rounded, so allow one pixel.
+      await page.waitForFunction(() => JSON.parse(document.querySelector("canvas.graph-canvas")?.dataset.labels || "[]").length,
+        null, { timeout: 10000 }).catch(() => {});
+      const labelsApart = await page.evaluate(() => {
+        const boxes = JSON.parse(document.querySelector("canvas.graph-canvas")?.dataset.labels || "[]")
+          .map(([x, y, w]) => ({ x: x - w / 2 + .5, y: y - 12 + .5, w: w - 1, h: 15 }));
+        const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+        return boxes.length > 0 && boxes.every((a, i) => boxes.every((b, j) => j <= i || !hit(a, b)));
+      });
+      check(labelsApart, `${width}px Graph page labels never overlap each other`);
+      if (process.env.UI_SCREENSHOTS) {
+        await page.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `graph-page-${width}.png`) });
+      }
       await page.goto("about:blank");
       await page.goto(base + "#account");
       await page.waitForURL("**/#dashboard");
