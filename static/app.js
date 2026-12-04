@@ -174,12 +174,12 @@ async function readView(view, read) {
 }
 
 let graphModule;
-async function openGraph(before) {
+async function openGraph(before, incident) {
   // A late module fetch follows the same navigation guard as a late API read.
   const graph = await readView("graph", () => import("./graph.js"));
   if (graph) {
     graphModule = graph;
-    await graph.open(before);
+    await graph.open(before, { incident });
   }
 }
 
@@ -534,7 +534,7 @@ function route() {
   if (view !== "dashboard") Dash.unmount();
   const loading = el("p", { class: "muted", role: "status" }, view === "graph" ? "Loading investigation graph…" : "Loading…");
   render(loading);
-  const views = { dashboard: socDashboard, graph: () => openGraph(id), incidents: () => id ? incidentDetail(Number(id)) : incidentList(),
+  const views = { dashboard: socDashboard, graph: () => id === "incident" ? openGraph(null, Number(rest[0])) : openGraph(id), incidents: () => id ? incidentDetail(Number(id)) : incidentList(),
     alerts: () => (id ? alertDetail(Number(id)) : alerts()), events, overview, ingest, rules: () => rules(id),
     noise: noiseLab, coverage: coverageView, health, admin, account, hunt: () => huntView(huntQueryFromHash([id, ...rest].join("/"))),
     entity: () => entityDetail(id, decodeURIComponent(rest.join("/"))) };

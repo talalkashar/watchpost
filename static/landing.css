@@ -47,9 +47,6 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 .stage-globe .orbit-sky { opacity: .08; }
 .stage-globe .orbit-bearing { display: none; }
 .investigation-stage[data-render="flat"] .stage-globe { pointer-events: none; }
-.investigation-stage[data-mode="graph"] .stage-halo { z-index: 2; pointer-events: none; }
-/* One picture at a time: the graph view leaves nothing of the globe or flat map behind it. */
-.investigation-stage[data-mode="graph"] :is(.stage-globe, .stage-flat) { opacity: 0; visibility: hidden; pointer-events: none; }
 .stage-caption { position: absolute; z-index: 4; left: 10px; top: 10px; right: 10px; margin: 0; pointer-events: none;
   font: 500 12px/1.35 var(--mono); color: var(--ink-2); }
 .stage-caption:empty { display: none; }
@@ -166,14 +163,11 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 #p-map[data-combined="false"] .ph { flex-wrap: wrap; height: auto; min-height: 46px; }
 .combined-view { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .combined-view .investigation-stage { flex: 1; min-height: 200px; border: 0; border-radius: 0; }
-.combined-view .stage-switch { top: 8px; bottom: auto; }
 .combined-tools { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 12px;
   border-top: 1px solid var(--hair); font-size: 13px; }
 .combined-tools [role="status"] { margin-right: auto; color: var(--muted); }
 @media (max-width: 760px) {
-  .combined-view .investigation-stage { flex: none; height: clamp(330px, calc(85vw + 40px), 440px); }
-  /* The globe gets the area below the Globe/Graph switch, so its edge, ticks and arcs never pass under it. */
-  .combined-view .stage-globe { top: 56px; height: calc(100% - 56px); }
+  .combined-view .investigation-stage { flex: none; height: clamp(290px, 85vw, 400px); }
   .combined-tools a { display: inline-flex; align-items: center; min-height: 44px; }
   .combined-tools a[hidden] { display: none; }
   /* Two fixed rows: the status with its incident link, then Next incident with Open full graph. */
@@ -181,6 +175,6 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
   .combined-tools [role="status"] { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .combined-tools > a[href^="#incidents/"] { grid-column: 2; grid-row: 1; }
   .combined-tools > button { grid-column: 1; justify-self: start; }
-  .combined-tools > a[href="#graph"] { grid-column: 2; grid-row: 2; }
+  .combined-tools > a[href^="#graph"] { grid-column: 2; grid-row: 2; }
   #p-map .ph button, .combined-tools button { min-height: 44px; }
 }

@@ -1,15 +1,11 @@
-// The dashboard's investigation stage: the attack globe or the investigation graph, one at a time.
-// Both read the same pulse: incidents (each with the Graph page's hue), their alerts, and the
-// fictional source cities. The globe comes from orbit.js, the clusters from the Graph page's own
-// layout and nebula code; graph.js itself is not involved. "composite" shows only the globe and its
-// arcs; "graph" shows only the clusters, so the two pictures never stack.
-import { seedLayout, stepLayout } from "./graph-layout.js";
-import { galaxyGroups, nebulaTile } from "./graph-galaxy.js";
-import { fitFrame } from "./graph-camera.js";
+// The dashboard's investigation stage: the attack globe (or a flat map without WebGL) and its arcs.
+// It reads the investigation pulse: incidents, their alerts and the fictional source cities. Each arc
+// takes its incident's hue from the Graph page's clusters, so a route and its cluster share a colour.
+// The graph itself lives only on the Graph page; nothing is drawn over the globe.
+import { galaxyGroups } from "./graph-galaxy.js";
 
 const SEV = { critical: "#ff6b60", high: "#ffb55a", medium: "#e4d7ac", low: "#95abb9", info: "#95abb9" };
-const RANK = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
-const GLOBE_ZOOM = { phone: .8, wide: .86 };  // clear of the Globe/Graph switch
+const GLOBE_ZOOM = { phone: .8, wide: .86 };
 const svgNs = "http://www.w3.org/2000/svg";
 
 export function lowPowerDevice() {
@@ -23,35 +19,25 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
   const phoneQuery = matchMedia("(max-width: 760px)");
   const life = new AbortController();
   const on = (node, type, fn, opts) => node.addEventListener(type, fn, { signal: life.signal, ...opts });
-  const halo = root.querySelector(".stage-halo");
   const globeBox = root.querySelector(".stage-globe");
   const flatBox = root.querySelector(".stage-flat");
-  const ctx = halo.getContext("2d");
-  const tiles = new Map();
 
   let pulse = null, graph = null, graphKey = "";
-  let mode = "composite", severity = null, incident = null, city = null;
+  let severity = null, incident = null, city = null;
   let orbit = null, loading = false, failed = false, wantGlobe = !lowPower;
-  let width = 0, height = 0, raf = 0, near = true, zoom = 1, flatKey = "";
+  let width = 0, height = 0, near = true, flatKey = "";
 
-  root.dataset.mode = mode;
   root.dataset.render = "flat";
 
   // ---------- data ----------
-  function buildGraph(data) {
-    const nodes = data.nodes.map((n, id) => ({ id, type: n.type, severity: n.severity, incident: n.incident ?? null,
-      city: n.city || null, ref: n.type === "incident" ? n.incident : undefined }));
+  // Only the incident hues are kept: the clusters are drawn on the Graph page.
+  function incidentHues(data) {
+    const nodes = data.nodes.map((n, id) => ({ id, type: n.type, incident: n.incident ?? null,
+      ref: n.type === "incident" ? n.incident : undefined }));
     const edges = data.edges.map(([s, t, type]) => ({ a: nodes[s], b: nodes[t], type })).filter(e => e.a && e.b);
-    seedLayout(nodes, edges, 1);
-    for (let i = 0; i < 140; i++) stepLayout(nodes, edges);
-    const groups = galaxyGroups(nodes, edges);
     const hue = new Map();
-    for (const g of groups) {
-      if (g.root.type === "incident") hue.set(g.root.ref, g.hue);
-      g.incident = g.root.type === "incident" ? g.root.ref : g.root.incident;
-      g.sev = g.members.reduce((s, n) => (RANK[n.severity] > RANK[s] ? n.severity : s), "info");
-    }
-    return { nodes, edges, groups, hue };
+    for (const g of galaxyGroups(nodes, edges)) if (g.root.type === "incident") hue.set(g.root.ref, g.hue);
+    return { hue };
   }
 
   const arcColor = (arc) => {
@@ -65,92 +51,6 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
 
   // ---------- geometry ----------
   const globeZoom = () => (phoneQuery.matches ? GLOBE_ZOOM.phone : GLOBE_ZOOM.wide);
-  const globeOn = () => Boolean(orbit) && root.dataset.render === "globe";
-  function projector() {
-    const nodes = graph.nodes;
-    // The Globe/Graph switch sits in the top band; fit the clusters below it.
-    const band = root.querySelector(".stage-switch") ? 56 : 0, h = height - band;
-    const f = fitFrame(nodes, width, h);
-    const s = f.scale * zoom, ox = (f.left + f.right) / 2, oy = (f.top + f.bottom) / 2;
-    return (n) => ({ x: width / 2 + (n.x - ox) * s, y: band + h / 2 + (n.y - oy) * s });
-  }
-
-  // ---------- halo / galaxy drawing ----------
-  function tile(group) {
-    if (!tiles.has(group.seed)) tiles.set(group.seed, nebulaTile(group, Math.min(900, 160 + group.members.length * 40)));
-    return tiles.get(group.seed);
-  }
-  function dimmed(group) {
-    if (severity && RANK[group.sev] < RANK[severity]) return true;
-    return incident !== null && group.incident !== incident;
-  }
-  function drawHalo(now = performance.now()) {
-    if (!width || !height) return;
-    ctx.clearRect(0, 0, width, height);
-    // The globe view draws no graph: links around the globe read as a second picture on top of it.
-    if (mode !== "graph" || !graph || !graph.nodes.length) return;
-    const project = projector();
-    const pos = new Map(graph.nodes.map(n => [n, project(n)]));
-    const breathe = animating() ? now * .001 : 0;
-    const unit = Math.min(width, height);
-    ctx.globalCompositeOperation = "lighter";
-    for (const g of graph.groups) {
-      let x = 0, y = 0;
-      for (const n of g.members) { const p = pos.get(n); x += p.x; y += p.y; }
-      g.cx = x / g.members.length; g.cy = y / g.members.length;
-      const size = Math.min(unit * .5, 34 * Math.sqrt(g.members.length) + 30);
-      ctx.globalAlpha = (dimmed(g) ? .12 : .9) * (1 + .08 * Math.sin(breathe + g.seed));
-      ctx.drawImage(tile(g), g.cx - size / 2, g.cy - size / 2, size, size);
-    }
-    ctx.globalCompositeOperation = "source-over";
-    ctx.lineWidth = 1;
-    for (const e of graph.edges) {
-      const a = pos.get(e.a), b = pos.get(e.b), g = e.a.group;
-      ctx.globalAlpha = dimmed(g) ? .04 : e.type === "membership" ? .32 : .14;
-      ctx.strokeStyle = e.type === "membership" ? `hsl(${g.hue} 80% 80%)` : "#dfe7ff";
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    for (const n of graph.nodes) {
-      const p = pos.get(n), g = n.group, dim = dimmed(g);
-      const r = n.type === "incident" ? 3.4 : n.type === "alert" ? 2.3 : 1.6;
-      const glow = .5 + .5 * Math.sin(breathe * 1.6 + n.id);
-      ctx.globalAlpha = (dim ? .05 : .22) * (animating() ? .7 + .3 * glow : 1);
-      ctx.fillStyle = `hsl(${g.hue} 95% 70%)`;
-      ctx.beginPath(); ctx.arc(p.x, p.y, r * 3.2, 0, 2 * Math.PI); ctx.fill();
-      ctx.globalAlpha = dim ? .25 : 1;
-      ctx.fillStyle = n.type === "incident" ? "#fff" : `hsl(${g.hue} 96% 78%)`;
-      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    // Incident names, as on the Graph page. The focused incident and then the biggest clusters claim space
-    // first; a name with no free spot (above, below or higher) is left out rather than drawn over another.
-    ctx.font = "500 11px ui-monospace, Menlo, monospace";
-    const taken = [...root.querySelectorAll(".stage-switch")].map(n => {
-      const r = n.getBoundingClientRect(), box = halo.getBoundingClientRect();
-      return { x: r.left - box.left - 4, y: r.top - box.top - 4, w: r.width + 8, h: r.height + 8 };
-    });
-    const named = graph.groups.filter(g => g.root.type === "incident" && !dimmed(g))
-      .sort((a, b) => (b.incident === incident) - (a.incident === incident) || b.members.length - a.members.length);
-    const drawn = [];
-    for (const g of named) {
-      const p = pos.get(g.root), text = `Incident ${g.incident}`;
-      const w = ctx.measureText(text).width + 10, x = Math.min(width - w - 4, Math.max(4, p.x + 8));
-      const y = [p.y - 22, p.y + 6, p.y - 40].map(v => Math.min(height - 21, Math.max(4, v)))
-        .find(v => !taken.some(b => x < b.x + b.w + 3 && x + w + 3 > b.x && v < b.y + b.h + 3 && v + 20 > b.y));
-      if (y === undefined) continue;
-      taken.push({ x, y, w, h: 17 });
-      drawn.push({ x, y, w, h: 17 });
-      ctx.fillStyle = "rgba(5,8,12,.78)"; ctx.beginPath(); ctx.roundRect(x, y, w, 17, 4); ctx.fill();
-      ctx.fillStyle = "#f2f4f8"; ctx.fillText(text, x + 5, y + 12.5);
-    }
-    halo.dataset.labels = JSON.stringify(drawn);  // read by the UI check
-    const focus = incident !== null && graph.groups.find(g => g.incident === incident && g.root.type === "incident");
-    if (focus) {
-      ctx.strokeStyle = "#fff"; ctx.globalAlpha = .8; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.arc(focus.cx, focus.cy, 30, 0, 2 * Math.PI); ctx.stroke(); ctx.globalAlpha = 1;
-    }
-  }
-
   // ---------- flat map (first paint, low power, no WebGL) ----------
   function placeFlatLabels(labels, occupied, mw, mh) {
     // Measure in SVG coordinates after mounting the text, so each name uses its actual font.
@@ -257,7 +157,7 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
   function frameGlobe() {
     if (!orbit) return;
     orbit.fit();
-    if (mode === "composite") orbit.zoomBy(globeZoom());
+    orbit.zoomBy(globeZoom());
   }
   function fallback() {
     failed = true;
@@ -268,42 +168,19 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
     sync();
   }
 
-  // ---------- motion ----------
-  function animating() {
-    // Only the graph breathes here; the globe runs its own loop in orbit.js.
-    return mode === "graph" && !reducedQuery.matches && near && !document.hidden;
-  }
-  function loop(now) {
-    raf = 0;
-    if (!animating()) { drawHalo(); return; }
-    drawHalo(now);
-    raf = requestAnimationFrame(loop);
-  }
   function sync() {
-    root.dataset.mode = mode;
-    const rotate = mode === "composite" && !city && !severity;
-    orbit?.state(near && !document.hidden && mode === "composite", rotate, reducedQuery.matches);
-    if (mode === "graph") root.dataset.render = orbit ? "globe" : root.dataset.render;
+    const rotate = !city && !severity;
+    orbit?.state(near && !document.hidden, rotate, reducedQuery.matches);
     drawFlat();
-    if (animating()) { if (!raf) raf = requestAnimationFrame(loop); }
-    else { cancelAnimationFrame(raf); raf = 0; drawHalo(); }
-    for (const b of root.querySelectorAll("[data-stage-mode]")) b.setAttribute("aria-pressed", String(b.dataset.stageMode === mode));
     const opt = root.querySelector(".stage-3d");
-    if (opt) opt.hidden = mode === "graph" || !(lowPower && !wantGlobe && !failed);
-    // Without WebGL (or before 3D is enabled on a low-power device) the first view is a flat map.
-    const first = root.querySelector('[data-stage-mode="composite"]');
-    if (first) first.textContent = orbit || (wantGlobe && !failed) ? "Globe" : "Map";
+    if (opt) opt.hidden = !(lowPower && !wantGlobe && !failed);
   }
 
   function resize() {
-    const r = halo.getBoundingClientRect();
+    const r = root.getBoundingClientRect();
     width = Math.round(r.width); height = Math.round(r.height);
-    const dpr = Math.min(devicePixelRatio || 1, 2);
-    halo.width = Math.round(width * dpr); halo.height = Math.round(height * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     flatKey = "";
     drawFlat();
-    drawHalo();
   }
 
   // ---------- selection ----------
@@ -328,8 +205,6 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
       const arc = city && pulse?.arcs.find(a => a.city === city);
       if (arc && !fromGlobe) { orbit.fly(arc); frameGlobe(); }
       else if (arc) frameGlobe();
-      // The link line reads the camera once the flight settles.
-      setTimeout(() => { if (!raf) drawHalo(); }, reducedQuery.matches ? 0 : 1200);
     }
     onSelect(selection());
     sync();
@@ -344,37 +219,15 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
   // ---------- input ----------
   on(root, "click", (e) => {
     const mark = e.target.closest?.(".mk");
-    if (mark && root.dataset.render === "flat") return focus({ city: mark.dataset.city });
-    if (e.target.closest("button, a")) return;
-    if (!graph || mode !== "graph") return;  // on the globe, the globe's own taps pick cities
-    const box = halo.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
-    let best = null, dist = 44;
-    for (const g of graph.groups) {
-      if (g.cx === undefined) continue;
-      const dd = Math.hypot(g.cx - x, g.cy - y);
-      if (dd < dist) { best = g; dist = dd; }
-    }
-    if (best) focus({ incident: best.incident ?? null });
+    if (mark && root.dataset.render === "flat") focus({ city: mark.dataset.city });
   });
-  for (const b of root.querySelectorAll("[data-stage-mode]")) on(b, "click", () => api.mode(b.dataset.stageMode));
-  for (const b of root.querySelectorAll("[data-stage-zoom]")) {
-    on(b, "click", () => {
-      const step = b.dataset.stageZoom;
-      if (mode === "composite" && globeOn()) {
-        if (step === "fit") frameGlobe(); else orbit.zoomBy(step === "in" ? 1.25 : 1 / 1.25);
-        return;
-      }
-      zoom = step === "fit" ? 1 : Math.max(.5, Math.min(4, zoom * (step === "in" ? 1.25 : 1 / 1.25)));
-      drawHalo();
-    });
-  }
   const opt = root.querySelector(".stage-3d");
   if (opt) on(opt, "click", () => { wantGlobe = true; loadGlobe(); sync(); });
   on(reducedQuery, "change", sync);
   on(phoneQuery, "change", () => { frameGlobe(); sync(); });
   on(document, "visibilitychange", sync);
   const sizeObserver = new ResizeObserver(resize);
-  sizeObserver.observe(halo);
+  sizeObserver.observe(root);
   const seen = new IntersectionObserver(([entry]) => { near = entry.isIntersecting; sync(); }, { rootMargin: "80px" });
   seen.observe(root);
   resize();
@@ -383,7 +236,7 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
     data(next) {
       pulse = next;
       const key = JSON.stringify(next.graph);
-      if (key !== graphKey) { graph = buildGraph(next.graph); graphKey = key; tiles.clear(); }
+      if (key !== graphKey) { graph = incidentHues(next.graph); graphKey = key; }
       if (city) {
         const arc = next.arcs.find(a => a.city === city);
         city = arc?.city ?? null;
@@ -399,19 +252,10 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
         later(() => loadGlobe(), { timeout: 1200 });
       }
     },
-    mode(next) {
-      if (next !== "composite" && next !== "graph") return;
-      mode = next;
-      zoom = 1;
-      frameGlobe();
-      sync();
-    },
     focus,
     cycleIncident,
     selection,
-    get modeName() { return mode; },
     dispose() {
-      cancelAnimationFrame(raf);
       life.abort();
       sizeObserver.disconnect();
       seen.disconnect();
