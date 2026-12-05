@@ -95,18 +95,24 @@ void main() {
   gl_FragColor = vec4(color, 1.);
 }`;
 
-export async function createOrbit(stage, gl, { select, drag, lost, overheadChanged = () => {}, signal }) {
+export async function createOrbit(stage, gl, { select, drag, lost, overheadChanged = () => {}, signal, progress = () => {} }) {
   const surface = gl.canvas;
   const overlay = document.createElement("canvas");
   surface.className = "orbit-surface";
   overlay.className = "orbit-beams";
   overlay.title = "Drag to rotate · Ctrl or ⌘ + scroll, or pinch, to zoom · Double-click to fit";
   for (const c of [surface, overlay]) c.setAttribute("aria-hidden", "true");
-  async function loadImage(name, size) {
+  // An abort (unmount or a stalled load) rejects the wait instead of leaving it pending.
+  function loadImage(name, size) {
     const img = new Image();
     img.src = `/textures/earth-${name}-${size}.webp`;
-    await img.decode();
-    return img;
+    return new Promise((resolve, reject) => {
+      const stop = () => reject(signal.reason);
+      if (signal.aborted) return stop();
+      signal.addEventListener("abort", stop, { once: true });
+      img.decode().then(() => { progress(); resolve(img); }, reject)
+        .finally(() => signal.removeEventListener("abort", stop));
+    });
   }
   let renderer;
   try {
@@ -159,6 +165,7 @@ export async function createOrbit(stage, gl, { select, drag, lost, overheadChang
 
     // Keep the first pair on screen if an optional detail image fails or the card unmounts.
     async function loadDetail() {
+      if (navigator.connection?.saveData) return;  // data saver keeps the first, lighter pair
       const small = matchMedia("(max-width: 760px)").matches || renderer.capabilities.maxTextureSize < 4096;
       const size = small ? 2048 : 4096;
       let images;

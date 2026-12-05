@@ -7,9 +7,12 @@ import { galaxyGroups } from "./graph-galaxy.js";
 
 const SEV = { critical: "#ff6b60", high: "#ffb55a", medium: "#e4d7ac", low: "#95abb9", info: "#95abb9" };
 const GLOBE_ZOOM = { phone: .8, wide: .86 };
+// A globe load that makes no progress (script or first earth images) for this long falls back to the flat
+// map. The clock restarts at each finished step, so a slow load that keeps progressing still ends on the globe.
+const STALL_MS = 10000;
 const svgNs = "http://www.w3.org/2000/svg";
 
-export function createStage(root, { onSelect = () => {} } = {}) {
+export function createStage(root, { onSelect = () => {}, stallMs = STALL_MS } = {}) {
   const reducedQuery = matchMedia("(prefers-reduced-motion: reduce)");
   const phoneQuery = matchMedia("(max-width: 760px)");
   const life = new AbortController();
@@ -121,20 +124,34 @@ export function createStage(root, { onSelect = () => {} } = {}) {
   async function loadGlobe() {
     if (life.signal.aborted || loading || orbit || failed) return;
     loading = true;
-    const signal = life.signal;
-    let gl, handed = false;
+    const attempt = new AbortController(), signal = attempt.signal;
+    const stop = () => attempt.abort();
+    life.signal.addEventListener("abort", stop, { once: true });
+    let gl, handed = false, settled = false, stall = 0;
+    const progress = () => {
+      if (settled) return;
+      clearTimeout(stall);
+      stall = setTimeout(() => {
+        attempt.abort();
+        if (!handed) gl?.getExtension("WEBGL_lose_context")?.loseContext();
+        if (!life.signal.aborted) fallback();
+      }, stallMs);
+    };
+    progress();
     try {
       const surface = document.createElement("canvas");
       gl = surface.getContext("webgl2", { alpha: true, antialias: true, powerPreference: "low-power" });
       if (!gl) throw Error("WebGL 2 unavailable");
       const { createOrbit } = await import("./orbit.js");
       if (signal.aborted) return;
+      progress();
       handed = true;
       orbit = await createOrbit(globeBox, gl, {
         select: (c) => focus({ city: c }, true),
         drag: () => { city = null; incident = null; onSelect(selection()); sync(); },
         lost: () => fallback(),
         signal,
+        progress,
       });
       if (signal.aborted) { orbit.dispose(); orbit = null; return; }
       orbit.data(rows(), hq());
@@ -144,6 +161,9 @@ export function createStage(root, { onSelect = () => {} } = {}) {
     } catch {
       if (!signal.aborted) fallback();
     } finally {
+      settled = true;
+      clearTimeout(stall);
+      life.signal.removeEventListener("abort", stop);
       if (!handed) gl?.getExtension("WEBGL_lose_context")?.loseContext();
       loading = false;
       if (!signal.aborted) sync();
