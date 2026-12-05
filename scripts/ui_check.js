@@ -965,6 +965,55 @@ async function checkSavedMap(browser, base, width, height) {
   } finally { await ctx.close(); }
 }
 
+// A globe load that stops making progress falls back to the flat map after 10 s, while a slow load that keeps
+// finishing steps (each under 10 s, more than 10 s in total) still ends on the globe. Neither paints the flat
+// map before the globe.
+async function checkGlobeStall(browser, base, width, height) {
+  for (const stalled of [true, false]) {
+    const ctx = await browser.newContext({ viewport: { width, height } });
+    try {
+      await ctx.addInitScript(() => {
+        new MutationObserver(() => {
+          const stage = document.querySelector(".combined-view .investigation-stage");
+          if (stage?.querySelector(".stage-flat svg") && stage.dataset.render !== "flat") window.flatBeforeGlobe = true;
+          if (stage?.dataset.render === "flat" && !window.flatAt) window.flatAt = performance.now();
+        }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-render"] });
+      });
+      const held = [];
+      if (stalled) {
+        // The first earth images never answer: no error, no bytes.
+        await ctx.route("**/textures/earth-*-1024.webp", route => { held.push(route); });
+      } else {
+        const late = ms => async route => { await sleep(ms); await route.continue().catch(() => {}); };
+        await ctx.route("**/orbit.js", late(7000));
+        await ctx.route("**/textures/earth-*-1024.webp", late(7000));
+      }
+      const page = await ctx.newPage();
+      await page.goto(base);
+      await page.waitForSelector("body.authed");
+      const stage = page.locator(".combined-view .investigation-stage");
+      if (stalled) {
+        await page.waitForFunction(() => document.querySelector(".combined-view .investigation-stage")?.dataset.render === "loading");
+        const started = Date.now();
+        await stage.locator(".stage-flat svg").waitFor({ timeout: 20000 });
+        const waited = Date.now() - started;
+        check(await stage.getAttribute("data-render") === "flat" && await stage.getAttribute("data-failed") === "true" &&
+          waited >= 8000 && !(await page.evaluate(() => window.flatBeforeGlobe)),
+          `${width}px a stalled globe load falls back to the flat map after ${Math.round(waited / 100) / 10} s`);
+      } else {
+        const started = Date.now();
+        await page.waitForFunction(() => document.querySelector(".combined-view .investigation-stage")?.dataset.render === "globe",
+          null, { timeout: 40000 });
+        const waited = Date.now() - started;
+        check(waited > 10000 && !(await page.evaluate(() => window.flatAt || window.flatBeforeGlobe)),
+          `${width}px a slow globe load that keeps progressing ends on the globe after ${Math.round(waited / 100) / 10} s, never flat`);
+      }
+    } finally {
+      await ctx.close();
+    }
+  }
+}
+
 // The signed-out front door (SIEM_PUBLIC_DEMO=1): a visitor lands straight in the read-only console, the
 // Watchpost wordmark opens the overview page, and sign out reaches the operator card.
 // The flat map never shows before the globe: a two-core device goes straight to the globe, and only a
@@ -1027,6 +1076,7 @@ async function checkPublicDemo(browser) {
     ].join("\n"), path.join(demo.dir, "ui.db")]);
     for (const [width, height] of [[390, 844], [1280, 900], [2560, 1440]]) await checkSavedMap(browser, base, width, height);
     for (const [width, height] of [[320, 568], [1440, 900]]) await checkLowPowerMap(browser, base, width, height);
+    await checkGlobeStall(browser, base, 390, 844);
     for (const width of [320, 390, 1280, 1440, 2560]) {
       console.log(`\n== ${width}px, public demo landing ==`);
       const height = width === 320 ? 568 : width === 390 ? 844 : width === 2560 ? 1440 : 900;
