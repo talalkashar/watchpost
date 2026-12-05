@@ -42,7 +42,8 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 .stage-flat .worldmap .ml { font-size: 12px; }
 .stage-globe { z-index: 1; opacity: 0; transition: opacity 300ms ease-out; }
 .investigation-stage[data-render="globe"] .stage-globe { opacity: 1; }
-.investigation-stage[data-render="globe"] .stage-flat { opacity: 0; pointer-events: none; }
+/* The flat map is only the no-WebGL fallback: before the globe is ready the stage shows its background alone. */
+.investigation-stage:not([data-render="flat"]) .stage-flat { opacity: 0; pointer-events: none; }
 .stage-globe :is(.orbit-surface, .orbit-beams, .orbit-scan, .orbit-sky, .orbit-limb) { display: block; }
 .stage-globe .orbit-sky { opacity: .08; }
 .stage-globe .orbit-bearing { display: none; }
@@ -67,7 +68,6 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 .stage-switch button[aria-pressed="true"] { background: var(--ink-2); color: var(--bg); }
 /* One muted line that says what the stage is showing; it changes with Globe / Graph. */
 .stage-key { grid-area: key; margin: -4px 0 0; color: var(--muted); font: 500 12px/1.4 var(--mono); }
-.stage-3d { position: absolute; z-index: 4; top: 8px; right: 8px; min-height: 44px; min-width: 44px; font: 600 12px var(--mono); }
 
 /* ---------- numbers and the way in ---------- */
 .landing-kpis { grid-area: kpis; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
@@ -118,7 +118,7 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
   .landing-lede { display: block; }
   .landing-hero { grid-template-areas: "kicker" "title" "lede" "stage" "key" "kpis" "cta" "proof"; }
   .investigation-stage { height: clamp(360px, calc(100svh - 520px), 620px); }
-  .stage-switch button, .stage-camera button, .stage-3d { min-height: 36px; min-width: 36px; }
+  .stage-switch button, .stage-camera button { min-height: 36px; min-width: 36px; }
   .landing-enter { flex: 0 1 auto; }
   .landing-local { display: inline-flex; }
   .landing-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -151,7 +151,7 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 }
 /* Touch laptops and tablets get 44px stage controls even where the mouse layout uses 36px. */
 @media (pointer: coarse) {
-  .stage-switch button, .stage-camera button, .stage-3d { min-height: 44px; min-width: 44px; }
+  .stage-switch button, .stage-camera button { min-height: 44px; min-width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .stage-flat, .stage-globe { transition: none; }

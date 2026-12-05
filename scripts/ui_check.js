@@ -861,7 +861,12 @@ async function main() {
 async function checkSavedMap(browser, base, width, height) {
   const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce", hasTouch: width === 390 });
   try {
-    await ctx.addInitScript(() => Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 2 }));
+    // Start without WebGL so the flat fallback's labels and taps are checked, then reload with WebGL for the globe.
+    await ctx.addInitScript(() => {
+      if (localStorage.getItem("ui-check-webgl")) return;
+      const real = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return /webgl/.test(type) ? null : real.call(this, type, ...rest); };
+    });
     await ctx.request.post(base + "api/auth/login", { data: { username: "admin", password: ADMIN_PW } });
     const snapshot = await (await ctx.request.get(base + "api/dashboard/investigation")).json();
     const critical = snapshot.arcs.filter(a => a.severity === "critical");
@@ -874,8 +879,16 @@ async function checkSavedMap(browser, base, width, height) {
     async function expectRoutes(arcs, step) {
       const names = arcs.map(a => a.city).sort();
       await page.waitForFunction(n => document.querySelector(".combined-tools [role=status]")?.textContent.startsWith(n + " routes ·"), arcs.length);
-      const drawn = await stage.locator(".stage-flat .mk").evaluateAll(marks => marks.map(m => m.dataset.city).sort());
-      check(JSON.stringify(drawn) === JSON.stringify(names) && await stage.locator("g.arcs path").count() === arcs.length,
+      // The flat fallback draws SVG marks; the globe draws on a canvas, so read the routes handed to it.
+      const [drawn, paths] = await page.evaluate(() => {
+        const node = document.querySelector(".combined-view .investigation-stage");
+        if (node.dataset.render === "flat") {
+          return [[...node.querySelectorAll(".stage-flat .mk")].map(m => m.dataset.city).sort(), node.querySelectorAll("g.arcs path").length];
+        }
+        const shown = investigationForView(Dash.mapView.pulse, Dash.mapView.severities).arcs;
+        return [shown.map(a => a.city).sort(), shown.length];
+      });
+      check(JSON.stringify(drawn) === JSON.stringify(names) && paths === arcs.length,
         `${width}px ${step} shows ${names.join(", ")} and counts ${arcs.length} routes`);
     }
     const picker = page.getByRole("combobox", { name: "Saved dashboard view" });
@@ -883,6 +896,7 @@ async function checkSavedMap(browser, base, width, height) {
       await picker.selectOption(value);
       await page.getByRole("button", { name: "Apply", exact: true }).click();
     };
+    await page.locator('.investigation-stage[data-render="flat"] .stage-flat svg').waitFor();
     await expectRoutes(snapshot.arcs, "Default");
     const labels = page.locator('.investigation-stage[data-render="flat"] .stage-flat .mk text');
     const clipped = await labels.evaluateAll(nodes => nodes.filter(n => {
@@ -919,7 +933,8 @@ async function checkSavedMap(browser, base, width, height) {
     await expectRoutes(critical, "saved view");
     const saved = await picker.inputValue();
     check(await incident.isHidden(), `${width}px saving clears the excluded city and incident link`);
-    await stage.getByRole("button", { name: "Enable 3D" }).click();
+    await page.evaluate(() => localStorage.setItem("ui-check-webgl", "1"));
+    await page.reload();
     await page.locator('.investigation-stage[data-render="globe"] canvas.orbit-surface').waitFor();
     await apply("");
     await expectRoutes(snapshot.arcs, "globe Default");
@@ -952,22 +967,42 @@ async function checkSavedMap(browser, base, width, height) {
 
 // The signed-out front door (SIEM_PUBLIC_DEMO=1): a visitor lands straight in the read-only console, the
 // Watchpost wordmark opens the overview page, and sign out reaches the operator card.
-// A two-core device starts on the flat map with Enable 3D, and the dashboard offers no graph view of its own.
+// The flat map never shows before the globe: a two-core device goes straight to the globe, and only a
+// device without WebGL draws the flat map. The dashboard offers no graph view of its own.
 async function checkLowPowerMap(browser, base, width, height) {
-  const ctx = await browser.newContext({ viewport: { width, height } });
-  try {
-    await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, "hardwareConcurrency", { get: () => 2 }));
-    const page = await ctx.newPage();
-    await page.goto(base);
-    await page.waitForSelector("body.authed");
-    const stage = page.locator(".combined-view .investigation-stage");
-    const enable = stage.getByRole("button", { name: "Enable 3D" });
-    await enable.waitFor();
-    check(await stage.getAttribute("data-render") === "flat" && await stage.locator(".stage-flat svg").isVisible(),
-      `${width}px low-power dashboard shows the flat map`);
-    check(await stage.locator(".stage-switch, [data-stage-mode], .stage-halo").count() === 0,
-      `${width}px low-power dashboard has no Map/Graph switch`);
-  } finally { await ctx.close(); }
+  for (const webgl of [true, false]) {
+    const ctx = await browser.newContext({ viewport: { width, height } });
+    try {
+      await ctx.addInitScript(webgl => {
+        Object.defineProperty(Navigator.prototype, "hardwareConcurrency", { get: () => 2 });
+        if (!webgl) {
+          const real = HTMLCanvasElement.prototype.getContext;
+          HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return /webgl/.test(type) ? null : real.call(this, type, ...rest); };
+        }
+        // Record whether the flat map ever had a drawing while the stage was not in its no-WebGL fallback.
+        new MutationObserver(() => {
+          const stage = document.querySelector(".combined-view .investigation-stage");
+          if (stage?.querySelector(".stage-flat svg") && stage.dataset.render !== "flat") window.flatBeforeGlobe = true;
+        }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-render"] });
+      }, webgl);
+      const page = await ctx.newPage();
+      await page.goto(base);
+      await page.waitForSelector("body.authed");
+      const stage = page.locator(".combined-view .investigation-stage");
+      if (webgl) {
+        await stage.locator('canvas.orbit-surface').waitFor();
+        await page.waitForFunction(() => document.querySelector(".combined-view .investigation-stage")?.dataset.render === "globe");
+        check(!(await stage.locator(".stage-flat svg").count()) && !(await page.evaluate(() => window.flatBeforeGlobe)),
+          `${width}px low-power dashboard shows the globe and never the flat map`);
+      } else {
+        await stage.locator(".stage-flat svg").waitFor();
+        check(await stage.getAttribute("data-render") === "flat" && await stage.locator(".stage-flat svg").isVisible() &&
+          !(await page.evaluate(() => window.flatBeforeGlobe)), `${width}px dashboard without WebGL falls back to the flat map`);
+      }
+      check(await stage.locator(".stage-switch, [data-stage-mode], .stage-halo").count() === 0,
+        `${width}px ${webgl ? "low-power" : "no-WebGL"} dashboard has no Map/Graph switch`);
+    } finally { await ctx.close(); }
+  }
 }
 
 async function checkPublicDemo(browser) {
