@@ -1,4 +1,5 @@
-// The dashboard's investigation stage: the attack globe (or a flat map without WebGL) and its arcs.
+// The dashboard's investigation stage: the attack globe and its arcs. Until the globe is ready the stage
+// shows only its dark background; the flat map is drawn only when WebGL is unavailable or the context is lost.
 // It reads the investigation pulse: incidents, their alerts and the fictional source cities. Each arc
 // takes its incident's hue from the Graph page's clusters, so a route and its cluster share a colour.
 // The graph itself lives only on the Graph page; nothing is drawn over the globe.
@@ -8,13 +9,7 @@ const SEV = { critical: "#ff6b60", high: "#ffb55a", medium: "#e4d7ac", low: "#95
 const GLOBE_ZOOM = { phone: .8, wide: .86 };
 const svgNs = "http://www.w3.org/2000/svg";
 
-export function lowPowerDevice() {
-  const c = navigator.connection;
-  return Boolean(c?.saveData) || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 2) ||
-    (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 2);
-}
-
-export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () => {} } = {}) {
+export function createStage(root, { onSelect = () => {} } = {}) {
   const reducedQuery = matchMedia("(prefers-reduced-motion: reduce)");
   const phoneQuery = matchMedia("(max-width: 760px)");
   const life = new AbortController();
@@ -24,10 +19,10 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
 
   let pulse = null, graph = null, graphKey = "";
   let severity = null, incident = null, city = null;
-  let orbit = null, loading = false, failed = false, wantGlobe = !lowPower;
+  let orbit = null, loading = false, failed = false;
   let width = 0, height = 0, near = true, flatKey = "";
 
-  root.dataset.render = "flat";
+  root.dataset.render = "loading";
 
   // ---------- data ----------
   // Only the incident hues are kept: the clusters are drawn on the Graph page.
@@ -51,7 +46,7 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
 
   // ---------- geometry ----------
   const globeZoom = () => (phoneQuery.matches ? GLOBE_ZOOM.phone : GLOBE_ZOOM.wide);
-  // ---------- flat map (first paint, low power, no WebGL) ----------
+  // ---------- flat map (only without WebGL) ----------
   function placeFlatLabels(labels, occupied, mw, mh) {
     // Measure in SVG coordinates after mounting the text, so each name uses its actual font.
     const sizes = labels.map(({ label }) => label.getBBox());
@@ -82,7 +77,7 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
   }
 
   function drawFlat() {
-    if (!window.WPMap || !pulse || !width || !height) return;
+    if (!failed || !window.WPMap || !pulse || !width || !height) return;
     const mw = Math.min(width, height * (360 / 140)), mh = mw * (140 / 360);
     const key = `${mw}x${mh}`;
     if (flatKey !== key) {
@@ -124,7 +119,7 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
 
   // ---------- globe ----------
   async function loadGlobe() {
-    if (life.signal.aborted || loading || orbit || failed || !wantGlobe) return;
+    if (life.signal.aborted || loading || orbit || failed) return;
     loading = true;
     const signal = life.signal;
     let gl, handed = false;
@@ -172,8 +167,6 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
     const rotate = !city && !severity;
     orbit?.state(near && !document.hidden, rotate, reducedQuery.matches);
     drawFlat();
-    const opt = root.querySelector(".stage-3d");
-    if (opt) opt.hidden = !(lowPower && !wantGlobe && !failed);
   }
 
   function resize() {
@@ -221,8 +214,6 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
     const mark = e.target.closest?.(".mk");
     if (mark && root.dataset.render === "flat") focus({ city: mark.dataset.city });
   });
-  const opt = root.querySelector(".stage-3d");
-  if (opt) on(opt, "click", () => { wantGlobe = true; loadGlobe(); sync(); });
   on(reducedQuery, "change", sync);
   on(phoneQuery, "change", () => { frameGlobe(); sync(); });
   on(document, "visibilitychange", sync);
@@ -247,7 +238,7 @@ export function createStage(root, { lowPower = lowPowerDevice(), onSelect = () =
       orbit?.data(rows(), hq());
       orbit?.highlight(city);
       sync();
-      if (!orbit && wantGlobe && !failed) {
+      if (!orbit && !failed) {
         const later = window.requestIdleCallback || ((fn) => setTimeout(fn, 300));
         later(() => loadGlobe(), { timeout: 1200 });
       }

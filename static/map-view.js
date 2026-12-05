@@ -75,8 +75,7 @@ class AttackMapView {
     const metric = (label, id) => el("div", {}, el("dt", {}, label), el("dd", { id }, "—"));
     this.combinedStage = el("div", { class: "investigation-stage" },
       el("div", { class: "stage-flat" }),
-      el("div", { class: "stage-globe" }, el("span", { class: "orbit-bearing", "aria-hidden": "true" })),
-      el("button", { type: "button", class: "stage-3d", hidden: true }, "Enable 3D"));
+      el("div", { class: "stage-globe" }, el("span", { class: "orbit-bearing", "aria-hidden": "true" })));
     this.caseLink = el("a", { hidden: true });
     // The one graph is the Graph page; with an incident selected it opens focused on that incident.
     this.graphLink = el("a", { href: "#graph" }, "Open full graph");
