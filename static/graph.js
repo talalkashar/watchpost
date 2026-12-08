@@ -1,5 +1,5 @@
 import { seedLayout, stepLayout, signalChains } from "./graph-layout.js";
-import { galaxyGroups, particlePlan, galaxyMotion, nebulaTile } from "./graph-galaxy.js";
+import { galaxyGroups, particlePlan, galaxyMotion } from "./graph-galaxy.js";
 import { fitFrame, limitCenter } from "./graph-camera.js";
 
 // An evidence graph is a snapshot. All geometry is local; ids and detail pivots come from the API.
@@ -53,7 +53,7 @@ const Graph = (() => {
     const groups = galaxyGroups(nodes, edges);
     let activeGroups = [], starCount = 0;
     const shownTypes = new Set(Object.keys(types));
-    let severity = "all", visible = [], links = [], selected = null, neighborhood = new Set();
+    let severity = "all", visible = [], links = [], selected = null, neighborhood = new Set(), core = new Set();
     let width = 0, height = 0, zoom = 1, scale = 1, bounds, cx = 0, cy = 0;
     let frame = 0, observer, drag = null, holdTimer = 0, clickTimer = 0;
     let onScreen = false, warmed = false, stepsLeft = 0, stepClock = 0, elapsed = 0, previous = null;
@@ -96,7 +96,7 @@ const Graph = (() => {
       el("summary", {}, "Filters & legend", filterState),
       el("div", { class: "graph-key-body" },
         el("div", { class: "graph-search" }, search, results),
-        el("p", { class: "graph-cloud-key" }, el("i", { "aria-hidden": "true" }), "Dust groups related evidence."),
+        el("p", { class: "graph-cloud-key" }, el("i", { "aria-hidden": "true" }), "Each glow is one incident with its alerts and evidence."),
         el("h2", {}, "Node types"), el("div", { class: "graph-types" }, typeButtons),
         el("h2", {}, "Severity"), el("div", { class: "graph-levels" }, severityButtons),
         el("h2", {}, "Connections"), el("ul", { class: "graph-lines" },
@@ -166,7 +166,13 @@ const Graph = (() => {
 
     function focusNode(n, viaTouch) {
       locked = n; select(n, viaTouch); followingFit = false;
-      flight = { n, x: cx, y: cy, zoom, start: elapsed, endZoom: Math.min(bounds.maxZoom, Math.max(zoom, 2)) };
+      // An incident is framed with its whole ring of alerts and entities, up to the usual 2x.
+      const ring = n.type === "incident" && n.group.radius ?
+        Math.min(width, height) * .92 / (2 * n.group.radius * scale) : 2;
+      const endZoom = Math.min(bounds.maxZoom, Math.max(zoom, Math.min(2, ring)));
+      // On a phone the details card opens below the node, so frame the node in the upper part of the stage.
+      const lift = mobile.matches ? height * .18 / (scale * endZoom) : 0;
+      flight = { n, x: cx, y: cy, zoom, start: elapsed, endZoom, lift };
       requestDraw();
     }
 
@@ -215,11 +221,22 @@ const Graph = (() => {
       const needsTouchAction = n && viaTouch && !tip.querySelector("button");
       if (n === selected && !needsTouchAction) return;
       selected = n;
-      neighborhood = new Set([n]);
+      // An incident or entity lights its alerts and everything those alerts touch, so the whole
+      // incident (or every incident that saw the entity) stands out. An alert lights its direct links.
+      core = new Set([n]);
+      if (n && n.type !== "alert") {
+        for (const e of links) {
+          if (e.type === "correlation") continue;
+          if (e.a === n && e.b.type === "alert") core.add(e.b);
+          if (e.b === n && e.a.type === "alert") core.add(e.a);
+        }
+      }
+      neighborhood = new Set(core);
       if (n) {
         for (const e of links) {
-          if (e.a === n) neighborhood.add(e.b);
-          if (e.b === n) neighborhood.add(e.a);
+          if (e.type === "correlation" && !(e.a === n || e.b === n)) continue;
+          if (core.has(e.a)) neighborhood.add(e.b);
+          if (core.has(e.b)) neighborhood.add(e.a);
         }
         const info = el("div", { class: "graph-tip-info", tabindex: mobile.matches ? "0" : null },
           el("small", {}, types[n.type].name, n.ref ? ` #${n.ref}` : "", n.severity ? ` · ${n.severity}` : ""),
@@ -227,7 +244,7 @@ const Graph = (() => {
           el("span", {}, n.type === "alert" ? [n.rule, ...n.techniques].join(" · ") : `${n.degree} visible connection${n.degree === 1 ? "" : "s"}`));
         if (n !== n.group.root) {
           const root = n.group.root;
-          info.append(el("span", {}, `Cloud · ${types[root.type].name} #${root.ref}`));
+          info.append(el("span", {}, `Group · ${types[root.type].name} #${root.ref}`));
         }
         tip.replaceChildren(info);
         // Phone layout is unchanged. Wider touch or coarse pointers get the same action, mice do not.
@@ -245,7 +262,8 @@ const Graph = (() => {
       chains = signalChains(links, selected);
       const groups = new Map();
       for (const e of links) {
-        const lit = selected && (e.a === selected || e.b === selected);
+        const lit = selected && (core.has(e.a) || core.has(e.b)) && neighborhood.has(e.a) && neighborhood.has(e.b) &&
+          (e.type !== "correlation" || e.a === selected || e.b === selected);
         const color = edgeColor[e.type];
         const id = e.type + color + !!lit;
         if (!groups.has(id)) groups.set(id, { color, type: e.type, lit, edges: [] });
@@ -254,51 +272,42 @@ const Graph = (() => {
       batches = [...groups.values()].sort((a, b) => Number(!!a.lit) - Number(!!b.lit));
     }
 
-    // Paint reusable node sprites at high resolution. Even a large graph only
-    // needs one canvas draw per point, including the halo, glyph and bright core.
-    const sprites = new Map();
+    // Paint reusable node sprites at high resolution: a soft glow, then the type's shape.
+    // The glyph fills the inner third of the tile so the glow stays small around each mark.
+    const sprites = new Map(), glow = 2.8, inner = 48 / glow;
     function sprite(n) {
-      const id = n.group.seed + "/" + n.type + "/" + (n.severity || "");
+      const hub = n.type === "incident";
+      const id = (hub ? n.group.seed : "") + "/" + n.type + "/" + (n.severity || "");
       if (sprites.has(id)) return sprites.get(id);
       const tile = document.createElement("canvas");
       tile.width = tile.height = 96;
-      const g = tile.getContext("2d"), core = severityColor[n.severity] || n.color;
-      const halo = g.createRadialGradient(48, 48, 0, 48, 48, 48);
-      halo.addColorStop(0, "#fff"); halo.addColorStop(.09, "#fff9ef");
-      halo.addColorStop(.16, core + "ea");
-      if (n.severity === "critical") halo.addColorStop(.22, "#ff6959a8");
-      halo.addColorStop(.28, `hsl(${n.group.hue} 94% 72% / .49)`);
-      halo.addColorStop(.48, `hsl(${n.group.hue} 98% 66% / .13)`);
-      halo.addColorStop(.72, `hsl(${n.group.hue} 92% 63% / .035)`);
-      halo.addColorStop(1, `hsl(${n.group.hue} 100% 60% / 0)`);
+      const g = tile.getContext("2d"), core = n.type === "alert" ? severityColor[n.severity] || n.color : n.color;
+      const halo = g.createRadialGradient(48, 48, inner * .6, 48, 48, 48);
+      const tint = hub ? `hsl(${n.group.hue} 90% 70%` : null;
+      halo.addColorStop(0, hub ? tint + " / .55)" : core + "70");
+      halo.addColorStop(.45, hub ? tint + " / .16)" : core + "22");
+      halo.addColorStop(1, hub ? tint + " / 0)" : core + "00");
       g.fillStyle = halo; g.fillRect(0, 0, 96, 96);
-      if (n.type === "incident") {
-        // Narrow diffraction spikes distinguish the incident hubs inside the dust.
-        g.save(); g.translate(48, 48); g.rotate(-.24); g.fillStyle = "#ffedd4a6";
+      if (hub) {
+        // Narrow diffraction spikes mark the incident hubs.
+        g.save(); g.translate(48, 48); g.rotate(-.24); g.fillStyle = "#ffedd480";
         for (let i = 0; i < 4; i++) {
-          g.beginPath(); g.moveTo(-1.6, 0); g.lineTo(0, i % 2 ? 23 : 31); g.lineTo(1.6, 0);
+          g.beginPath(); g.moveTo(-1.3, 0); g.lineTo(0, i % 2 ? 36 : 46); g.lineTo(1.3, 0);
           g.fill(); g.rotate(Math.PI / 2);
         }
         g.restore();
+        glyph(g, "incident", 48, 48, inner); g.fillStyle = "#120d1c"; g.fill();
+        g.lineWidth = 3.2; g.strokeStyle = types.incident.color; g.stroke();
+        glyph(g, "incident", 48, 48, inner * .42); g.fillStyle = "#f4ecff"; g.fill();
+      } else {
+        glyph(g, n.type, 48, 48, inner); g.fillStyle = core; g.fill();
+        g.lineWidth = 2; g.strokeStyle = "#ffffffb0"; g.stroke();
       }
-      g.fillStyle = "#fff7ed"; g.strokeStyle = n.type === "incident" ? types.incident.color : core;
-      glyph(g, n.type, 48, 48, 7);
-      if (n.type === "incident") {
-        g.lineWidth = 2; g.stroke(); glyph(g, n.type, 48, 48, 3.7);
-      }
-      g.fill();
       sprites.set(id, tile); return tile;
     }
 
     function prepareDust() {
-      const plan = particlePlan(width, height, activeGroups.map(group => group.shown.length));
-      starCount = plan.stars;
-      activeGroups.forEach((group, i) => {
-        if (group.count !== plan.dust[i]) {
-          group.count = plan.dust[i];
-          group.tile = group.count ? nebulaTile(group, group.count) : null;
-        }
-      });
+      starCount = particlePlan(width, height, activeGroups.map(group => group.shown.length)).stars;
     }
 
     function starField(time) {
@@ -312,25 +321,19 @@ const Graph = (() => {
       }
     }
 
-    function drawCloud(group, bloom) {
-      if (!group.tile || !bloom) return;
-      const members = group.shown, count = members.length;
-      let x = 0, y = 0;
-      for (const n of members) { x += n.px; y += n.py; }
-      x /= count; y /= count;
-      let xx = 0, xy = 0, yy = 0;
-      for (const n of members) {
-        const dx = n.px - x, dy = n.py - y;
-        xx += dx * dx; xy += dx * dy; yy += dy * dy;
-      }
-      const angle = count > 1 ? .5 * Math.atan2(2 * xy, xx - yy) : group.seed * 2.4;
-      const spread = Math.sqrt((xx + yy) / count);
-      const unit = Math.min(1.4, scale) * zoom * bloom;
-      const radius = Math.min(230 * unit, 62 * unit + 2.0 * spread);
-      ctx.save(); ctx.translate(x, y); ctx.rotate(angle + group.breath * .015);
-      ctx.scale(radius * (1 + .025 * group.breath), radius * (.74 - .025 * group.breath));
-      ctx.globalAlpha = bloom * (selected && !members.some(n => neighborhood.has(n)) ? .19 : .94);
-      ctx.drawImage(group.tile, -1, -1, 2, 2); ctx.restore();
+    // A faint disc in the incident's colour groups its alerts and evidence without hiding them.
+    function drawHalo(group, bloom) {
+      const hub = group.root;
+      if (!group.radius || !group.shown.includes(hub)) return;
+      const radius = group.radius * scale * zoom * bloom;
+      if (radius < 4) return;
+      const glow = ctx.createRadialGradient(hub.px, hub.py, 0, hub.px, hub.py, radius);
+      glow.addColorStop(0, `hsl(${group.hue} 80% 62% / .16)`);
+      glow.addColorStop(.62, `hsl(${group.hue} 80% 58% / .07)`);
+      glow.addColorStop(1, `hsl(${group.hue} 80% 55% / 0)`);
+      ctx.globalAlpha = bloom * (selected && !group.shown.some(n => neighborhood.has(n)) ? .3 : 1);
+      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(hub.px, hub.py, radius, 0, tau); ctx.fill();
+      ctx.globalAlpha = 1;
     }
 
     function refreshBounds() {
@@ -367,13 +370,14 @@ const Graph = (() => {
       if (flight) {
         const t = reduced ? 1 : clamp((elapsed - flight.start) / 460, 0, 1);
         const k = t * t * (3 - 2 * t);
-        cx = flight.x + (flight.n.x - flight.x) * k; cy = flight.y + (flight.n.y - flight.y) * k;
+        cx = flight.x + (flight.n.x - flight.x) * k; cy = flight.y + (flight.n.y + flight.lift - flight.y) * k;
         setZoom(clamp(flight.zoom + (flight.endZoom - flight.zoom) * k, 1, bounds.maxZoom));
         constrain(); if (t === 1) flight = null;
       }
 
       const motion = galaxyMotion(elapsed, reduced), bloom = motion.bloom;
-      const density = clamp(Math.sqrt(width * height / Math.max(1, visible.length)) / 75, .52, 1);
+      galaxyBloom = bloom;
+      const size = clamp(Math.sqrt(scale * zoom) * 1.15, .72, 1.7);
       ctx.clearRect(0, 0, width, height); starField(motion.time);
       for (const group of activeGroups) {
         const phase = group.seed * 1.81 + motion.time * .27;
@@ -383,24 +387,29 @@ const Graph = (() => {
           const drift = !n.pinned && n !== selected && drag?.node !== n;
           n.px = width / 2 + ((n.x - cx) * scale * zoom + (drift ? dx : 0)) * bloom;
           n.py = height / 2 + ((n.y - cy) * scale * zoom + (drift ? dy : 0)) * bloom;
-          n.r = ((n.type === "incident" ? 4.3 : 2.5) + Math.min(3.5, Math.sqrt(n.degree) * .76) +
-            (SEVERITY_RANK[n.severity] || 0) * .46) * density * Math.min(1.6, Math.sqrt(zoom));
+          n.r = (n.type === "incident" ? 9.5 : n.type === "alert" ? 3.4 + (SEVERITY_RANK[n.severity] || 0) * .3 : 5.4) * size;
         }
-        drawCloud(group, bloom);
+        drawHalo(group, bloom);
       }
+      // A dense incident draws hundreds of lines; quiet them further so the rings stay readable.
+      const crowd = clamp(Math.sqrt(110 / Math.max(1, links.length)), .42, 1);
       for (const batch of batches) {
         const { color, type, lit } = batch;
         ctx.beginPath();
-        for (const { a, b } of batch.edges) {
+        for (const e of batch.edges) {
+          const { a, b } = e;
           ctx.moveTo(a.px, a.py);
+          if (orbit(e)) continue;
           if (type === "correlation") ctx.quadraticCurveTo((a.px + b.px) / 2 - (b.py - a.py) * .13,
             (a.py + b.py) / 2 + (b.px - a.px) * .13, b.px, b.py);
           else ctx.lineTo(b.px, b.py);
         }
         ctx.strokeStyle = color;
         if (lit) { ctx.lineWidth = 4; ctx.globalAlpha = .09 * bloom; ctx.stroke(); }
-        ctx.lineWidth = lit ? 1.25 : (type === "membership" ? .9 : .74);
-        ctx.globalAlpha = bloom * (selected ? (lit ? .92 : .065) : (type === "evidence" ? .31 : .49));
+        ctx.lineWidth = lit ? 1.25 : (type === "membership" ? .9 : .7);
+        // Lines stay quiet until a node is hovered or selected, then only its own links light up.
+        const rest = { membership: .34, evidence: .15, correlation: .1 }[type] * crowd;
+        ctx.globalAlpha = bloom * (selected ? (lit ? .92 : .035) : rest);
         ctx.stroke();
       }
       if (motion.animate && bloom > .9) drawSignals();
@@ -408,9 +417,9 @@ const Graph = (() => {
       for (const n of visible) {
         const { px: x, py: y, r } = n;
         const pulse = n.severity === "critical" && motion.animate ? 1 + .09 * Math.sin(motion.time * 2.0 + n.id) : 1;
-        const halo = r * (neighborhood.has(n) ? 5.4 : 4.3) * pulse;
+        const halo = r * glow * (n === selected ? 1.25 : 1) * pulse;
         if (x < -halo || x > width + halo || y < -halo || y > height + halo) continue;
-        ctx.globalAlpha = bloom * (selected && !neighborhood.has(n) ? .21 : 1);
+        ctx.globalAlpha = bloom * (selected && !neighborhood.has(n) ? .25 : 1);
         ctx.drawImage(sprite(n), x - halo, y - halo, halo * 2, halo * 2);
         if (n === selected || n.pinned) {
           ctx.strokeStyle = n === selected ? "#ffffffc0" : n.color; ctx.lineWidth = 1;
@@ -418,7 +427,6 @@ const Graph = (() => {
         }
       }
       ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
-      if (bloom > .93) drawLabels();
       if (selected) {
         const x = selected.px, y = selected.py, w = tip.offsetWidth, h = tip.offsetHeight;
         let left = Math.max(5, Math.min(width - w - 5, x + 18));
@@ -436,7 +444,24 @@ const Graph = (() => {
         tip.style.left = left + "px";
         tip.style.top = top + "px";
       }
+      if (bloom > .93) drawLabels();
       if (visible.length && motion.animate) requestDraw();
+    }
+
+    // Inside one incident, evidence and correlation lines travel around the rings instead of across
+    // them: out to the entity's own lane between the alert ring and the entity ring, along it, then in.
+    function orbit({ a, b, type }) {
+      const group = a.group, hub = group.root;
+      if (type === "membership" || group !== b.group || hub.type !== "incident" || !group.inner) return false;
+      const k = scale * zoom * galaxyBloom;
+      const hx = width / 2 + (hub.x - cx) * k, hy = height / 2 + (hub.y - cy) * k;
+      const lane = type === "correlation" ? group.inner * .86 : (b.lane || a.lane);
+      if (!lane) return false;
+      const from = Math.atan2(a.py - hy, a.px - hx), to = Math.atan2(b.py - hy, b.px - hx);
+      const turn = Math.atan2(Math.sin(to - from), Math.cos(to - from));
+      ctx.arc(hx, hy, lane * k, from, from + turn, turn < 0);
+      ctx.lineTo(b.px, b.py);
+      return true;
     }
 
     function drawSignals() {
@@ -454,30 +479,74 @@ const Graph = (() => {
       }
     }
 
-    let labelOrder = [];
+    let labelOrder = [], galaxyBloom = 1;
+    // Incidents and entities are always named; alerts are named when zoomed in or lit by a selection.
+    // Each label is a dark pill beside its node, tried on the side facing away from its incident first,
+    // and skipped when it would cover another label or node.
     function drawLabels() {
-      const areas = [], budget = width < 450 ? 2 : width < 1100 ? 4 : 6;
-      ctx.font = '500 11px ui-monospace, Menlo, monospace'; ctx.textAlign = "center";
-      const order = selected ? [selected, ...labelOrder.filter(n => n !== selected && neighborhood.has(n))] : labelOrder;
+      const areas = [], pad = 6, h = 17, named = new Set();
+      // The details card sits over the canvas; keep the selected node's label out from under it.
+      const card = selected && !tip.hidden ? { x: tip.offsetLeft, y: tip.offsetTop, w: tip.offsetWidth, h: tip.offsetHeight } : null;
+      const zoomedIn = scale * zoom > 1.05 || zoom >= 2;
+      // A selection names its own alerts only when there are few enough to read.
+      let lit = 0;
+      for (const n of neighborhood) if (n?.type === "alert") lit++;
+      const nameLit = lit <= 10;
+      const order = selected ? [selected, ...labelOrder.filter(n => n !== selected && neighborhood.has(n)),
+        ...labelOrder.filter(n => !neighborhood.has(n))] : labelOrder;
+      let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+      for (const n of visible) {
+        left = Math.min(left, n.px - n.r); right = Math.max(right, n.px + n.r);
+        top = Math.min(top, n.py - n.r); bottom = Math.max(bottom, n.py + n.r);
+      }
       for (const n of order) {
-        if (areas.length >= budget) break;
-        if (n !== selected && n.type !== "incident" && n.degree < 3) continue;
-        const text = n.caption.length > 22 ? n.caption.slice(0, 21) + "…" : n.caption;
-        const w = ctx.measureText(text).width + 8;
-        const x = clamp(n.px, w / 2 + 3, width - w / 2 - 3);
-        if (Math.abs(n.px - x) > w / 2) continue;
-        for (const y of [n.py - n.r - 7, n.py + n.r + 16]) {
-          if (y < 12 || y > height - 3) continue;
-          if (areas.some(a => Math.abs(x - a.x) < (a.w + w) / 2 && Math.abs(y - a.y) < 16)) continue;
-          if (n !== selected && visible.some(m => m !== n && Math.abs(y - 4 - m.py) < m.r + 4 && Math.abs(x - m.px) < w / 2 + m.r)) continue;
-          areas.push({ x, y, w });
-          ctx.lineWidth = 3.5; ctx.lineJoin = "round"; ctx.strokeStyle = "#0a090c"; ctx.strokeText(text, x, y);
-          ctx.fillStyle = n === selected ? "#fff" : "#e3dfe8"; ctx.fillText(text, x, y);
-          break;
+        if (n.type === "alert" && n !== selected && !zoomedIn && !(nameLit && selected && neighborhood.has(n))) continue;
+        const hub = n.type === "incident";
+        ctx.font = hub ? "600 11.5px ui-monospace, Menlo, monospace" : "500 11px ui-monospace, Menlo, monospace";
+        // A crowded incident falls back to its short number before it goes unnamed.
+        const texts = hub ? [n.caption, `#${n.ref}`] : [n.caption.length > 22 ? n.caption.slice(0, 21) + "…" : n.caption];
+        // On the smallest screens an incident's number may cover a small mark, never another label or hub.
+        texts.some(text => place(n, text, hub)) || (hub && place(n, texts[1], hub, true));
+      }
+      function place(n, text, hub, loose = false) {
+        const w = Math.ceil(ctx.measureText(text).width) + pad * 2, gap = n.r + 5;
+        const side = (dx, far = 0) => ({ x: n.px + dx * (gap + far + w / 2), y: n.py });
+        const vert = (dy, far = 0) => ({ x: n.px, y: n.py + dy * (gap + far + h / 2) });
+        const ox = n.outX || 0, oy = n.outY || 1, sx = ox < 0 ? -1 : 1, sy = oy < 0 ? -1 : 1;
+        const near = hub ? [vert(1), vert(-1), side(1), side(-1)]
+          : Math.abs(ox) > .45 ? [side(sx), vert(sy), vert(-sy), side(-sx)] : [vert(sy), side(sx), side(-sx), vert(-sy)];
+        // A crowded spot falls back to the same sides a little further out.
+        const corner = (dx, dy, far) => ({ x: n.px + dx * (gap + w / 2), y: n.py + dy * (gap + far + h / 2) });
+        const spots = [...near, ...(hub ? [vert(1, 12), vert(-1, 12), corner(1, 1, 0), corner(-1, 1, 0), corner(1, -1, 0),
+          corner(-1, -1, 0), vert(1, 26), vert(-1, 26)] : [Math.abs(ox) > .45 ? side(sx, 10) : vert(sy, 10)])];
+        for (const { x, y } of spots) {
+          const box = { x: x - w / 2, y: y - h / 2, w, h };
+          if (box.x < 3 || box.x + w > width - 3 || box.y < 3 || box.y + h > height - 3) continue;
+          if ((card ? [...areas, card] : areas).some(a => box.x < a.x + a.w + 3 && box.x + w + 3 > a.x && box.y < a.y + a.h + 2 && box.y + h + 2 > a.y)) continue;
+          if (visible.some(m => {
+            if (loose && m.type !== "incident") return false;
+            const nx = clamp(m.px, box.x, box.x + w), ny = clamp(m.py, box.y, box.y + h);
+            return Math.hypot(m.px - nx, m.py - ny) < (m === n ? m.r + 1 : m.r + 2);
+          })) continue;
+          areas.push(box);
+          if (hub) named.add(n);
+          const dim = selected && !neighborhood.has(n);
+          ctx.globalAlpha = dim ? .35 : 1;
+          ctx.fillStyle = "#08070bd9"; ctx.strokeStyle = (n.type === "alert" ? n.color : types[n.type].color) + (hub || n === selected ? "c0" : "66");
+          ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(box.x + .5, box.y + .5, w - 1, h - 1, 5); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = n === selected || hub ? "#fff" : "#e6e2ec"; ctx.textAlign = "center";
+          ctx.fillText(text, x, y + 4);
+          left = Math.min(left, box.x); right = Math.max(right, box.x + w);
+          top = Math.min(top, box.y); bottom = Math.max(bottom, box.y + h);
+          return true;
         }
+        return false;
       }
       ctx.globalAlpha = 1;
-      canvas.dataset.labels = JSON.stringify(areas.map(a => [Math.round(a.x), Math.round(a.y), Math.round(a.w)]));
+      canvas.dataset.labels = JSON.stringify(areas.map(a => [Math.round(a.x + a.w / 2), Math.round(a.y + a.h / 2 + 4), Math.round(a.w)]));
+      // The drawn graph's share of the stage, for the layout checks: [width, height] as fractions.
+      canvas.dataset.hubs = `${named.size}/${visible.filter(n => n.type === "incident").length}`;
+      canvas.dataset.box = JSON.stringify(visible.length ? [(right - left) / width, (bottom - top) / height].map(v => +v.toFixed(3)) : [0, 0]);
     }
 
     function requestDraw() {
@@ -615,7 +684,7 @@ const Graph = (() => {
       clearTimeout(holdTimer); clearTimeout(clickTimer); cancelAnimationFrame(frame);
     };
     const rect = stage.getBoundingClientRect();
-    seedLayout(nodes, edges, clamp(rect.width / (rect.height || 1), .65, 2.5));
+    seedLayout(nodes, edges, clamp(rect.width / (rect.height || 1), .65, 2.5), groups);
     // "← Graph" from a detail page comes back to the same filters and camera (this tab only).
     const saved = readCamera();
     if (saved) {

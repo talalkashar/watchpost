@@ -1183,6 +1183,17 @@ async function checkPublicDemo(browser) {
         return boxes.length > 0 && boxes.every((a, i) => boxes.every((b, j) => j <= i || !hit(a, b)));
       });
       check(labelsApart, `${width}px Graph page labels never overlap each other`);
+      // At the fitted view the graph fills the stage and every incident hub carries a label.
+      await page.locator(".graph-fit").click();
+      await page.waitForTimeout(1200);
+      const layout = await page.evaluate(() => {
+        const c = document.querySelector("canvas.graph-canvas"), r = c.getBoundingClientRect();
+        const [w, h] = JSON.parse(c.dataset.box || "[0,0]"), side = Math.min(r.width, r.height);
+        const [named, hubs] = (c.dataset.hubs || "0/1").split("/").map(Number);
+        return { fill: Math.min(w * r.width, h * r.height) / side, named, hubs };
+      });
+      check(layout.fill >= .6, `${width}px the fitted graph fills ${(layout.fill * 100).toFixed(0)}% of the stage's shorter side (60% minimum)`);
+      check(layout.hubs > 0 && layout.named === layout.hubs, `${width}px every incident hub is labelled at fit (${layout.named}/${layout.hubs})`);
       if (process.env.UI_SCREENSHOTS) {
         await page.screenshot({ path: path.join(process.env.UI_SCREENSHOTS, `graph-page-${width}.png`) });
       }
