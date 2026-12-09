@@ -1168,3 +1168,14 @@ body[data-view="admin"] .sessions button.danger:focus-visible {
   .session-actions { width: 100%; }
   .session-actions .pill { margin-right: auto; }
 }
+
+#view > .route-state, #view > .error {
+  margin: 0 0 12px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
+}
+#view > .route-state { display: flex; align-items: center; gap: 12px; }
+.route-state::before { content: ""; flex: none; width: 10px; height: 10px; border: 2px solid var(--line-3); border-top-color: var(--accent); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .route-state::before { animation: route-wait 900ms linear infinite; }
+  @keyframes route-wait { to { transform: rotate(1turn); } }
+}
+#view > .error { border-inline-start: 3px solid var(--crit); color: var(--ink); }

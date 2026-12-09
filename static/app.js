@@ -532,7 +532,7 @@ function route() {
   syncTabbar(view);
   graphModule?.unmount();
   if (view !== "dashboard") Dash.unmount();
-  const loading = el("p", { class: "muted", role: "status" }, view === "graph" ? "Loading investigation graph…" : "Loading…");
+  const loading = el("p", { class: "route-state muted", role: "status" }, view === "graph" ? "Loading investigation graph…" : `Loading ${navLabel(view) || "view"}…`);
   render(loading);
   const views = { dashboard: socDashboard, graph: () => id === "incident" ? openGraph(null, Number(rest[0])) : openGraph(id), incidents: () => id ? incidentDetail(Number(id)) : incidentList(),
     alerts: () => (id ? alertDetail(Number(id)) : alerts()), events, overview, ingest, rules: () => rules(id),
