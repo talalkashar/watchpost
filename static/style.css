@@ -502,12 +502,12 @@ dialog::backdrop { background: rgb(8 8 8 / .72); }
 @keyframes flash { 0% { border-color: var(--crit); } 100% { border-color: var(--line); } }
 /* Content is visible by default; only an active observer prepares sections for motion. */
 @media (prefers-reduced-motion: no-preference) {
-  .scroll-reveal { transition: opacity 700ms cubic-bezier(.2,.7,.2,1) var(--reveal-delay, 0ms), transform 700ms cubic-bezier(.2,.7,.2,1) var(--reveal-delay, 0ms); }
-  .reveal-pending { opacity: 0; transform: translateY(20px); }
+  .scroll-reveal { transition: opacity 160ms ease-out, transform 160ms ease-out; }
+  .reveal-pending { opacity: .92; transform: translateY(2px); }
   .reveal-pending:focus-within { opacity: 1; }
-  .load-intro { animation: load-intro 700ms cubic-bezier(.2,.7,.2,1) both; }
+  .load-intro { animation: load-intro 160ms ease-out both; }
 }
-@keyframes load-intro { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: none; } }
+@keyframes load-intro { from { opacity: .92; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 
 /* ---------- accessibility and keyboard ---------- */

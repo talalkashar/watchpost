@@ -25,10 +25,8 @@ const Motion = {
     this.observer?.disconnect();
     if (this.reduced.matches || !window.IntersectionObserver) return;
     this.observer = new IntersectionObserver((entries, observer) => {
-      let stagger = 0;
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
-        entry.target.style.setProperty("--reveal-delay", `${(stagger++ % 3) * 75}ms`);
         entry.target.classList.remove("reveal-pending");
         observer.unobserve(entry.target);
       }
