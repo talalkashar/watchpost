@@ -31,9 +31,9 @@
     body.authed #tabbar:not([hidden]) { padding-inline: 0; }
     #tabbar button { padding-inline: 0; font-size: 10.5px; letter-spacing: 0; }
   }
-  #tabbar button.active, #tabbar button[aria-expanded="true"] { color: var(--ink); }
+  #tabbar button.active, #tabbar button[aria-expanded="true"] { color: var(--accent); }
   #tabbar button.active svg { stroke-width: 1.6; }
-  #tabbar button.active::before { content: ""; position: absolute; top: 0; width: 28px; height: 2px; border-radius: 0 0 2px 2px; background: var(--ink); }
+  #tabbar button.active::before { content: ""; position: absolute; top: 0; width: 28px; height: 2px; border-radius: 0 0 2px 2px; background: var(--accent); }
   #tabbar button { position: relative; }
 
   /* ---------- More: the rail as a bottom sheet ---------- */
@@ -53,7 +53,7 @@
   body.authed .rail.menu-open #who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   body.authed .rail.menu-open #logout { flex: none; }
   body.authed .rail.menu-open #masked-pill { flex: none; }
-  body.authed .rail.menu-open .rail-foot .credit { min-height: 28px; padding-bottom: 2px; font-size: 10.5px; }
+  body.authed .rail.menu-open .rail-foot .credit { min-height: 44px; padding-bottom: 2px; font-size: var(--type-label); }
   .sheet-scrim:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / .55); }
 
   /* ---------- compact status strip ---------- */
@@ -69,7 +69,7 @@
   html body.authed .strip.expanded .tl:has(.tl-short) { font-size: 12px; }
   html body.authed .strip.expanded .tl-short { display: none; }
   .strip-home { display: inline-flex; align-items: center; justify-content: center; flex: none; order: -1;
-    min-width: 40px; min-height: 44px; margin-right: 2px; }
+    min-width: 44px; min-height: 44px; margin-right: 2px; }
   @media (max-width: 360px) {
     /* The dot carries the stream state at 320px; the words stay for screen readers. */
     html body.authed .strip:not(.expanded) #k-live-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -105,3 +105,7 @@
   body.authed .rail.menu-open { animation: sheet-up 200ms ease-out both; }
   @keyframes sheet-up { from { transform: translateY(16px); opacity: 0; } }
 }
+
+#nav button { min-height: 44px; }
+#nav button.active { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+#nav button:focus-visible { outline-offset: -2px; }

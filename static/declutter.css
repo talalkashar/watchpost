@@ -3,8 +3,7 @@
 :root { --hair: rgb(255 255 255 / .065); --chip: rgb(255 255 255 / .055); }
 
 /* ---------- navigation: three labelled groups ---------- */
-.nav-group { margin: 12px 12px 4px; color: rgb(255 255 255 / .42); font: 600 10px/1.2 var(--sans);
-  letter-spacing: .09em; text-transform: uppercase; }
+.nav-group { margin: 12px 12px 4px; color: var(--muted); font: 600 var(--type-label)/1.25 var(--sans); }
 .nav-set { display: contents; }
 .nav-set:first-child .nav-group { margin-top: 2px; }
 nav button { padding-block: 7px; }
