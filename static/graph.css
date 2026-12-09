@@ -115,3 +115,43 @@ body[data-view="graph"] .graph-key h2 { margin: 20px 0 10px; font: 600 10px var(
   body[data-view="graph"] .strip .tl { white-space: nowrap; }
   body[data-view="graph"] .graph-stage { min-height: clamp(230px, calc(100svh - 343px), 680px); }
 }
+
+.graph-space .graph-stage { background: #060b11; }
+.space-caption { position: absolute; inset: auto 14px 13px; display: flex; align-items: baseline;
+  justify-content: space-between; gap: 8px; pointer-events: none; color: #93a5b3; font: 11px/1.4 var(--mono); }
+.space-caption b { font-weight: 500; color: #d1dce4; }
+.space-shared { max-width: 62%; text-align: right; overflow-wrap: anywhere; }
+.graph-space .graph-cloud-key i { background: linear-gradient(90deg, #65d7ef, #ffd59c); }
+.graph-space .graph-tip { display: flex; align-items: start; gap: 12px; width: 285px; max-width: calc(100% - 16px);
+  max-height: calc(50% - 10px); overflow: auto; min-height: 64px; border-color: #395060; background: #10181ef5; pointer-events: auto; }
+.graph-stage:has(.graph-tip:not([hidden])) .space-caption { visibility: hidden; }
+.graph-space .graph-tip-info { flex: 1; min-width: 0; max-height: 100%; overflow: auto; }
+.graph-space .graph-tip strong { margin: 3px 0 0; }
+.graph-space .graph-tip button { flex: none; min-height: 44px; padding: 0 10px; margin: 0; align-self: center; }
+.space-list { margin: 0; border: 0; padding: 0; font: 11px/1.45 var(--mono); color: #cfdae1; }
+.space-list summary { cursor: pointer; min-height: 32px; align-content: center; }
+.space-list ul { padding: 0 0 4px 16px; margin: 0; max-height: 80px; overflow: auto; }
+.space-list li + li { margin-top: 4px; }
+.space-bridges:empty { display: none; }
+.space-bridges { grid-column: 1 / -1; }
+.space-bridges button { margin: 0 4px 4px 0; min-height: 44px; overflow-wrap: anywhere; }
+.graph-lines .line-bridge { height: 7px; border-top: 1px solid #96acb9; border-radius: 55%; background: none; }
+@media (max-width: 760px) {
+  .graph-space .graph-tip { width: calc(100% - 16px); flex-direction: row; }
+  .space-list summary { min-height: 44px; }
+  body[data-view="graph"] .graph-space .graph-stage { min-height: clamp(355px, calc(100svh - 343px), 680px); }
+}
+
+.graph-space .graph-tip-info { order: -1; }
+.graph-detail { align-self: center; padding: 10px 4px; font: 600 12px var(--sans); }
+.graph-space .graph-cloud-key { align-items: flex-start; line-height: 1.5; }
+.graph-space .graph-cloud-key i { width: 8px; height: 8px; margin-top: 5px; border-radius: 50%;
+  background: #a4e5f3; box-shadow: 0 0 8px #61d6fb99; }
+.graph-space .graph-stage { background: radial-gradient(ellipse at 42% 50%, #0a161e, #060b11 65%, #05090e); }
+@media (min-width: 1800px) {
+  body[data-view="graph"] .graph-stage { min-height: calc(100dvh - 270px); }
+}
+@media (min-width: 761px) {
+  /* Let the map set the row height even when many shared entities are listed. */
+  .graph-space .graph-key[open] { contain: size; overflow-y: auto; }
+}
