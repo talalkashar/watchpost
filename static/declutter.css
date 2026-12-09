@@ -40,7 +40,7 @@ body[data-view="dashboard"] .tag { border-color: transparent; background: var(--
 
 /* ---------- attack map card: metrics read as a quiet footer ---------- */
 .orbit-metrics > div { border-right-color: rgb(255 255 255 / .06); }
-.orbit-metrics dt { letter-spacing: .06em; color: #8ea3ab; }
+.orbit-metrics dt { font: 500 var(--type-label)/1.25 var(--sans); text-transform: none; letter-spacing: 0; color: var(--muted); }
 #map-side .ms-row { border-bottom-color: rgb(255 255 255 / .05); }
 .orbit-foot { border-top-color: rgb(255 255 255 / .06); }
 

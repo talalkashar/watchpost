@@ -165,7 +165,10 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 .combined-view .investigation-stage { flex: 1; min-height: 200px; border: 0; border-radius: 0; }
 .combined-tools { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 12px;
   border-top: 1px solid var(--hair); font-size: 13px; }
-.combined-tools [role="status"] { margin-right: auto; color: var(--muted); }
+.combined-tools [role="status"] { margin-right: auto; color: var(--ink-2); font: 600 var(--type-label)/1.4 var(--sans); }
+.combined-tools a { color: var(--accent); text-decoration-color: currentColor; }
+#p-map .ph button, .combined-tools button, .orbit-zoom button, .orbit-modes button { min-height: 44px; min-width: 44px; }
+
 @media (max-width: 760px) {
   .combined-view .investigation-stage { flex: none; height: clamp(290px, 85vw, 400px); }
   .combined-tools a { display: inline-flex; align-items: center; min-height: 44px; }
