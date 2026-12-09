@@ -583,6 +583,11 @@ async function main() {
         return { cols: t ? [...t.querySelectorAll("th")].map((h) => h.textContent).join(",") : "", links: t ? t.querySelectorAll("tbody a").length : 0 }; });
       check(top.cols === "src_ip,count,percent" && top.links > 0, `${width}px hunt "| top src_ip" renders a table with pivot links (${top.links})`);
       await auditView(page, "hunt top", width);
+      await show(page, `hunt/${encodeURIComponent("event_type:auth_failure | timechart span=1h")}`);
+      const chart = page.locator("#hunt-agg");
+      check(await chart.locator("svg[role=img]").isVisible(), `${width}px populated timechart paints its chart`);
+      await chart.getByText("Data table", { exact: true }).click();
+      check(await chart.locator("tbody tr").first().isVisible(), `${width}px timechart data rows are readable`);
       const current = await page.evaluate(() => [...document.querySelectorAll("#nav [aria-current=page]")].map((b) => b.dataset.view));
       check(current.length <= 1, `aria-current marks at most one nav item (${current.join(",") || "none on the entity page"})`);
       await show(page, "rules");

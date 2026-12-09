@@ -23,7 +23,7 @@ body::before {
   background: url("/chrome-scene.webp") center / cover no-repeat;
   opacity: .78;
 }
-body.authed::before { opacity: .33; }
+body.authed::before { opacity: .13; }
 body.authed .rail, .strip, dialog[open], .panel, .card, .graph-workspace, .login,
 body[data-view="incidents"] .bcol, body[data-view] .kpi {
   background: var(--glass);
@@ -34,14 +34,21 @@ body[data-view="incidents"] .bcol, body[data-view] .kpi {
   border-radius: 20px;
   box-shadow: var(--glass-shadow);
 }
-dialog::backdrop { background: rgb(0 0 0 / .78); }
+dialog::backdrop { background: rgb(0 0 0 / .68); }
+dialog[open] { background: var(--panel-2); padding: clamp(16px, 3vw, 28px); }
+#modal-title { font: 600 21px/1.2 var(--sans); letter-spacing: -.025em; margin: 0 0 16px; text-wrap: balance; }
+#modal-body label { gap: 6px; }
+#modal-body :is(button, select, input:not([type=checkbox], [type=radio])) { min-height: 44px; }
+#modal-body label > :is(select, input, textarea) { max-width: 100%; }
+#modal-body form > .row:last-child { margin-top: 16px; }
+
 .brand .logo, .login-brand .logo {
   background: transparent;
   border: 0;
   padding: 1px;
 }
 nav button.active { background: rgb(255 255 255 / .09); }
-.view-name { font: 600 clamp(20px, 1.8vw, 26px)/1.2 var(--sans); letter-spacing: -.04em; }
+.view-name { font: 600 var(--type-title)/1.2 var(--sans); letter-spacing: -.04em; }
 .view-bar { column-gap: 20px; }
 .ph h2 { font: 600 15px/1.2 var(--sans); letter-spacing: -.02em; text-transform: none; }
 .ph { min-height: 42px; }
@@ -55,7 +62,12 @@ nav button.active { background: rgb(255 255 255 / .09); }
 .login-brand b { font-size: 14px; font-weight: 650; letter-spacing: .13em; text-transform: uppercase; }
 .login h1 { margin-bottom: 16px; text-align: left; font: 600 38px/1.12 var(--sans); letter-spacing: -.05em; color: var(--ink); }
 .login input { background: rgb(9 9 11 / .68); border-color: rgb(255 255 255 / .19); }
-.login-footer { border-top: 1px solid var(--glass-border); padding-top: 10px; }
+.login-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0 12px; border-top: 1px solid var(--glass-border); padding-top: 12px; text-align: left; }
+.login-footer > p:first-child { flex-basis: 100%; }
+.login .credit { padding: 0; }
+.login form button[type="submit"]:enabled { background: var(--accent); color: var(--accent-ink); }
+.login .error:not(:empty) { padding: 8px 12px; border-inline-start: 2px solid var(--crit); color: var(--ink); background: var(--bg-2); }
 
 .login-footer p { margin: 0; color: var(--muted); font-size: 12px; }
 
@@ -71,4 +83,15 @@ nav button.active { background: rgb(255 255 255 / .09); }
 @media (prefers-reduced-transparency: reduce) {
   :root { --glass: #1c1c1e; --glass-filter: none; }
   body::before { content: none; }
+}
+
+/* Only floating chrome samples the scene behind it. */
+body.authed :is(.card, .panel, .kpi),
+body[data-view="incidents"] .bcol {
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  border-color: var(--line);
+  border-radius: var(--radius);
 }

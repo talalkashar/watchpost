@@ -25,10 +25,8 @@ const Motion = {
     this.observer?.disconnect();
     if (this.reduced.matches || !window.IntersectionObserver) return;
     this.observer = new IntersectionObserver((entries, observer) => {
-      let stagger = 0;
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
-        entry.target.style.setProperty("--reveal-delay", `${(stagger++ % 3) * 75}ms`);
         entry.target.classList.remove("reveal-pending");
         observer.unobserve(entry.target);
       }
@@ -532,7 +530,7 @@ function route() {
   syncTabbar(view);
   graphModule?.unmount();
   if (view !== "dashboard") Dash.unmount();
-  const loading = el("p", { class: "muted", role: "status" }, view === "graph" ? "Loading investigation graph…" : "Loading…");
+  const loading = el("p", { class: "route-state muted", role: "status" }, view === "graph" ? "Loading investigation graph…" : `Loading ${navLabel(view) || "view"}…`);
   render(loading);
   const views = { dashboard: socDashboard, graph: () => id === "incident" ? openGraph(null, Number(rest[0])) : openGraph(id), incidents: () => id ? incidentDetail(Number(id)) : incidentList(),
     alerts: () => (id ? alertDetail(Number(id)) : alerts()), events, overview, ingest, rules: () => rules(id),
@@ -747,7 +745,7 @@ async function alerts() {
         a.disposition ? el("span", { class: "disp" }, a.disposition.replace("_", " ")) : null, slaBadge(a.sla_breach)),
       { num: a.event_count }, stamp(a.last_seen)] })),
     (r) => go("alerts", r.id), "alert-results",
-    alertQueueCanReset(params) ? "No alerts match these filters." : "No alerts have been recorded.")));
+    alertQueueCanReset(params) ? "No alerts match these filters. Change the status or severity to widen the queue." : "No alerts have been recorded.")));
   restoreSelection(`[data-kbd-list] tr[data-id="${state.restore}"]`);
 }
 
@@ -1058,12 +1056,12 @@ async function incidentDetail(id) {
   const actions = el("div", { class: "row" });
   if (can("analyst")) {
     if (i.status === "open") actions.append(el("button", { onclick: () => setIncident({ status: "investigating" }) }, "Start investigating"));
-    if (i.status !== "resolved") actions.append(el("button", { onclick: () => setIncident({ status: "resolved" }) }, "Resolve"));
+    if (i.status !== "resolved") actions.append(el("button", { class: "ghost", onclick: () => setIncident({ status: "resolved" }) }, "Resolve"));
     else actions.append(el("button", { class: "ghost", onclick: () => setIncident({ status: "open" }) }, "Reopen"));
   }
-  actions.append(reportLinks("incidents", id));
-  actions.append(el("a", { class: "button", href: `/api/incidents/${id}/case.json`, download: "" }, "Case timeline (JSON)"));
-  actions.append(el("a", { class: "button", href: `/api/incidents/${id}/case.md`, download: "" }, "Case timeline (Markdown)"));
+  const downloads = el("div", { class: "row incident-downloads" }, reportLinks("incidents", id),
+    el("a", { class: "button", href: `/api/incidents/${id}/case.json`, download: "" }, "Case timeline (JSON)"),
+    el("a", { class: "button", href: `/api/incidents/${id}/case.md`, download: "" }, "Case timeline (Markdown)"));
   render(
     el("p", {}, backLink("#incidents", "← Incidents")),
     el("div", { class: "split" },
@@ -1071,8 +1069,8 @@ async function incidentDetail(id) {
         el("div", { class: "card" },
           el("div", { class: "row" }, sev(i.severity), status(i.status), i.escalated ? pill("escalated: 3+ tactics", "sev-critical") : null),
           el("h1", { style: { marginTop: "8px" } }, `Incident #${i.id}: ${i.title}`),
-          killChainList(i),
-          actions),
+          actions,
+          killChainList(i), downloads),
         i.patterns?.length ? el("div", { class: "card" }, el("h2", {}, "Correlation rules matched"),
           el("p", { class: "muted" }, "Shapes that matter more than their parts. Each needs the same source address or account across its stages, within 24 hours, and raises the incident to at least its own severity."),
           i.patterns.map((p) => el("div", { class: "note" }, el("div", { class: "row" }, sev(p.severity), el("strong", {}, p.name)),
@@ -1409,7 +1407,7 @@ const huntPivot = (filter, field, value) => el("a", { href: huntHref(`${filter} 
 function huntAggregate(data) {
   const note = data.truncated ? el("p", { class: "muted", role: "status" }, data.kind === "top"
     ? `More values exist than the ${data.rows.length} shown.` : `Showing the first ${data.rows.length} groups; narrow the filter to see the rest.`) : null;
-  if (data.kind === "timechart") return [note, huntTimechart(data)];
+  if (data.kind === "timechart") return [note, huntTimechart(data)].flat();
   const cell = (c, v) => (HUNT_FIELD_NAMES.includes(c) ? huntPivot(data.filter, c, v) : { num: c === "percent" ? `${v}%` : Number(v).toLocaleString() });
   return [note, el("p", { class: "muted" }, `${data.rows.length.toLocaleString()} ${data.kind === "top" ? "values" : "rows"}`),
     table(data.columns, data.rows.map((r) => ({ cells: r.map((v, i) => cell(data.columns[i], v)) })))];
@@ -2531,9 +2529,12 @@ function sessionsTable(rows, base, redraw, showUser = false) {
     toast("Session revoked");
     redraw();
   });
-  return table([...(showUser ? ["User"] : []), "Started", "Last seen", "Expires", el("span", { class: "sr-only" }, "Actions")],
+  const dates = [["Started", "created_at"], ["Last seen", "last_seen_at"], ["Expires", "expires_at"]];
+  return table([...(showUser ? ["User"] : []), ...dates.map(([label]) => label), el("span", { class: "sr-only" }, "Actions")],
     rows.map((r) => ({ cls: r.current ? "is-current" : "", cells: [
-      ...(showUser ? [r.username] : []), stamp(r.created_at), stamp(r.last_seen_at), stamp(r.expires_at),
+      ...(showUser ? [r.username] : []),
+      ...dates.map(([label, key]) => el("span", { class: "session-date" },
+        el("span", { class: "session-label", "aria-hidden": "true" }, label), stamp(r[key]))),
       el("span", { class: "session-actions" }, r.current ? pill("this browser", "st-ok") : null,
         can("analyst") ? el("button", { class: "danger", "aria-label": `Revoke session started ${fmtTime(r.created_at)}${showUser ? ` for ${r.username}` : ""}`, onclick: () => revoke(r) }, "Revoke") : null)] })),
     null, showUser ? "sessions sessions-users" : "sessions");

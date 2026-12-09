@@ -3,8 +3,7 @@
 :root { --hair: rgb(255 255 255 / .065); --chip: rgb(255 255 255 / .055); }
 
 /* ---------- navigation: three labelled groups ---------- */
-.nav-group { margin: 12px 12px 4px; color: rgb(255 255 255 / .42); font: 600 10px/1.2 var(--sans);
-  letter-spacing: .09em; text-transform: uppercase; }
+.nav-group { margin: 12px 12px 4px; color: var(--muted); font: 600 var(--type-label)/1.25 var(--sans); }
 .nav-set { display: contents; }
 .nav-set:first-child .nav-group { margin-top: 2px; }
 nav button { padding-block: 7px; }
@@ -15,7 +14,7 @@ nav button { padding-block: 7px; }
 /* ---------- panels: quieter headers, one hairline ---------- */
 .ph { border-bottom-color: var(--hair); }
 .ph > .muted, .ph > span, .ph > a { font-size: 12px; }
-.soc .ph h2 { font-size: 14.5px; }
+.soc .ph h2 { font-size: var(--type-section); }
 .view-bar .view-name { margin-right: 4px; }
 
 /* ---------- dashboard severity chips: tint, no outline ---------- */
@@ -41,7 +40,7 @@ body[data-view="dashboard"] .tag { border-color: transparent; background: var(--
 
 /* ---------- attack map card: metrics read as a quiet footer ---------- */
 .orbit-metrics > div { border-right-color: rgb(255 255 255 / .06); }
-.orbit-metrics dt { letter-spacing: .06em; color: #8ea3ab; }
+.orbit-metrics dt { font: 500 var(--type-label)/1.25 var(--sans); text-transform: none; letter-spacing: 0; color: var(--muted); }
 #map-side .ms-row { border-bottom-color: rgb(255 255 255 / .05); }
 .orbit-foot { border-top-color: rgb(255 255 255 / .06); }
 
@@ -60,6 +59,16 @@ body[data-view="dashboard"] tbody tr:hover { background: rgb(255 255 255 / .025)
   #dashboard-view-bar .view-name { grid-column: 1; }
   #dashboard-view-bar > a:not(.chip) { grid-column: 2; grid-row: 1; justify-self: end; }
   #dashboard-view-bar .view-controls { grid-column: 1 / -1; }
+  #dashboard-view-bar:has(.view-save:not([open])) { grid-template-columns: minmax(0, 1fr) auto auto; }
+  #dashboard-view-bar:has(.view-save:not([open])) > a:not(.chip) { grid-column: 2 / -1; }
+  #dashboard-view-bar:has(.view-save:not([open])) .view-controls { grid-column: 1 / 3; }
+  #dashboard-view-bar:has(.view-save:not([open])) .view-controls select { flex-basis: 0; }
+  #dashboard-view-bar .view-save:not([open]) { grid-column: 3; grid-row: 2; }
   #dashboard-view-bar .view-save { grid-column: 1 / -1; margin: 0; }
   #dashboard-view-bar .view-save:not([open]) summary { width: 100%; justify-content: center; }
+}
+
+@media (max-width: 360px) {
+  #dashboard-view-bar .view-controls button, #dashboard-view-bar .view-save summary { padding-inline: 8px; }
+  #dashboard-view-bar .view-controls select { padding-inline: 6px 0; }
 }
