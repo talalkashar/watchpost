@@ -1116,7 +1116,8 @@ body[data-view="admin"] .sessions button.danger:focus-visible {
     overflow-wrap: anywhere;
   }
   .alert-results td:nth-child(2) { flex: 1; }
-  .alert-results .alert-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .alert-results .alert-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    white-space: normal; overflow: hidden; line-height: 1.35; }
   .alert-results :is(th, td):nth-child(3) { display: none; }
   /* Put the overdue flag after the title, with status, count and time on the next line. */
   .alert-results td:nth-child(4), body[data-view="alerts"] .alert-results .cell-stack { display: contents; }
@@ -1145,3 +1146,11 @@ body[data-view="admin"] .sessions button.danger:focus-visible {
   body[data-view="events"] form.card > .row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   body[data-view="coverage"] .cov-grid { grid-auto-columns: calc((100cqw - 40px) / 5); }
 }
+
+@media (max-width: 760px) {
+  body[data-view="alerts"] .active-incidents.card { padding-block: 0; }
+  .alert-results tr.clickable { align-items: flex-start; }
+  body[data-view="alerts"] .alert-results .alert-title { color: var(--ink); }
+}
+#view .table-wrap tr.clickable:focus-visible,
+#view .table-wrap tr.kbd-selected:focus { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
