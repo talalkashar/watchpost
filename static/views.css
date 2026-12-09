@@ -325,7 +325,8 @@ body[data-view="alerts"] #view > .card .table-wrap td:nth-child(6) {
 }
 body[data-view="alerts"] #view > .card tbody tr:nth-child(even) { background: rgb(255 255 255 / .02); }
 
-.table-empty { margin: 8px 0; padding-block: 12px; border-block-start: 1px solid var(--line); }
+.table-empty { margin: 0; padding: 24px 12px; color: var(--ink-2); text-align: center; text-wrap: balance; }
+.table-empty::before { content: ""; display: block; width: 24px; height: 2px; margin: 0 auto 12px; background: var(--line-3); }
 .event-details { display: none; }
 .event-message { overflow-wrap: anywhere; }
 

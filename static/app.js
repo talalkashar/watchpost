@@ -747,7 +747,7 @@ async function alerts() {
         a.disposition ? el("span", { class: "disp" }, a.disposition.replace("_", " ")) : null, slaBadge(a.sla_breach)),
       { num: a.event_count }, stamp(a.last_seen)] })),
     (r) => go("alerts", r.id), "alert-results",
-    alertQueueCanReset(params) ? "No alerts match these filters." : "No alerts have been recorded.")));
+    alertQueueCanReset(params) ? "No alerts match these filters. Change the status or severity to widen the queue." : "No alerts have been recorded.")));
   restoreSelection(`[data-kbd-list] tr[data-id="${state.restore}"]`);
 }
 
