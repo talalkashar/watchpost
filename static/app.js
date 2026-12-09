@@ -1407,7 +1407,7 @@ const huntPivot = (filter, field, value) => el("a", { href: huntHref(`${filter} 
 function huntAggregate(data) {
   const note = data.truncated ? el("p", { class: "muted", role: "status" }, data.kind === "top"
     ? `More values exist than the ${data.rows.length} shown.` : `Showing the first ${data.rows.length} groups; narrow the filter to see the rest.`) : null;
-  if (data.kind === "timechart") return [note, huntTimechart(data)];
+  if (data.kind === "timechart") return [note, huntTimechart(data)].flat();
   const cell = (c, v) => (HUNT_FIELD_NAMES.includes(c) ? huntPivot(data.filter, c, v) : { num: c === "percent" ? `${v}%` : Number(v).toLocaleString() });
   return [note, el("p", { class: "muted" }, `${data.rows.length.toLocaleString()} ${data.kind === "top" ? "values" : "rows"}`),
     table(data.columns, data.rows.map((r) => ({ cells: r.map((v, i) => cell(data.columns[i], v)) })))];
