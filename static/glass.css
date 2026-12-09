@@ -41,7 +41,7 @@ dialog::backdrop { background: rgb(0 0 0 / .78); }
   padding: 1px;
 }
 nav button.active { background: rgb(255 255 255 / .09); }
-.view-name { font: 600 clamp(20px, 1.8vw, 26px)/1.2 var(--sans); letter-spacing: -.04em; }
+.view-name { font: 600 var(--type-title)/1.2 var(--sans); letter-spacing: -.04em; }
 .view-bar { column-gap: 20px; }
 .ph h2 { font: 600 15px/1.2 var(--sans); letter-spacing: -.02em; text-transform: none; }
 .ph { min-height: 42px; }

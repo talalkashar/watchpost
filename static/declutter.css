@@ -15,7 +15,7 @@ nav button { padding-block: 7px; }
 /* ---------- panels: quieter headers, one hairline ---------- */
 .ph { border-bottom-color: var(--hair); }
 .ph > .muted, .ph > span, .ph > a { font-size: 12px; }
-.soc .ph h2 { font-size: 14.5px; }
+.soc .ph h2 { font-size: var(--type-section); }
 .view-bar .view-name { margin-right: 4px; }
 
 /* ---------- dashboard severity chips: tint, no outline ---------- */
