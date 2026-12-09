@@ -1056,12 +1056,12 @@ async function incidentDetail(id) {
   const actions = el("div", { class: "row" });
   if (can("analyst")) {
     if (i.status === "open") actions.append(el("button", { onclick: () => setIncident({ status: "investigating" }) }, "Start investigating"));
-    if (i.status !== "resolved") actions.append(el("button", { onclick: () => setIncident({ status: "resolved" }) }, "Resolve"));
+    if (i.status !== "resolved") actions.append(el("button", { class: "ghost", onclick: () => setIncident({ status: "resolved" }) }, "Resolve"));
     else actions.append(el("button", { class: "ghost", onclick: () => setIncident({ status: "open" }) }, "Reopen"));
   }
-  actions.append(reportLinks("incidents", id));
-  actions.append(el("a", { class: "button", href: `/api/incidents/${id}/case.json`, download: "" }, "Case timeline (JSON)"));
-  actions.append(el("a", { class: "button", href: `/api/incidents/${id}/case.md`, download: "" }, "Case timeline (Markdown)"));
+  const downloads = el("div", { class: "row incident-downloads" }, reportLinks("incidents", id),
+    el("a", { class: "button", href: `/api/incidents/${id}/case.json`, download: "" }, "Case timeline (JSON)"),
+    el("a", { class: "button", href: `/api/incidents/${id}/case.md`, download: "" }, "Case timeline (Markdown)"));
   render(
     el("p", {}, backLink("#incidents", "← Incidents")),
     el("div", { class: "split" },
@@ -1070,7 +1070,7 @@ async function incidentDetail(id) {
           el("div", { class: "row" }, sev(i.severity), status(i.status), i.escalated ? pill("escalated: 3+ tactics", "sev-critical") : null),
           el("h1", { style: { marginTop: "8px" } }, `Incident #${i.id}: ${i.title}`),
           actions,
-          killChainList(i)),
+          killChainList(i), downloads),
         i.patterns?.length ? el("div", { class: "card" }, el("h2", {}, "Correlation rules matched"),
           el("p", { class: "muted" }, "Shapes that matter more than their parts. Each needs the same source address or account across its stages, within 24 hours, and raises the incident to at least its own severity."),
           i.patterns.map((p) => el("div", { class: "note" }, el("div", { class: "row" }, sev(p.severity), el("strong", {}, p.name)),

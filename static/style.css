@@ -234,6 +234,8 @@ ol.steps .row { align-items: center; margin: 4px 0; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
 .entity-rule { margin: 10px 0 8px; font-size: 13px; line-height: 1.45; }
 /* Incident kill chain: every Enterprise tactic, fired stages filled, the rest dim. */
+.incident-downloads { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.incident-downloads > .row { display: contents; }
 .killchain-wrap { margin: 16px 0 4px; }
 .killchain { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
 .kc { display: flex; flex-direction: column; gap: 3px; min-height: 52px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--muted); }
@@ -503,7 +505,7 @@ dialog::backdrop { background: rgb(8 8 8 / .72); }
 /* Content is visible by default; only an active observer prepares sections for motion. */
 @media (prefers-reduced-motion: no-preference) {
   .scroll-reveal { transition: opacity 160ms ease-out, transform 160ms ease-out; }
-  .reveal-pending { opacity: .92; transform: translateY(2px); }
+  .reveal-pending { opacity: 0; transform: translateY(2px); }
   .reveal-pending:focus-within { opacity: 1; }
   .load-intro { animation: load-intro 160ms ease-out both; }
 }
