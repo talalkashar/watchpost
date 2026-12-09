@@ -23,7 +23,7 @@ body::before {
   background: url("/chrome-scene.webp") center / cover no-repeat;
   opacity: .78;
 }
-body.authed::before { opacity: .33; }
+body.authed::before { opacity: .13; }
 body.authed .rail, .strip, dialog[open], .panel, .card, .graph-workspace, .login,
 body[data-view="incidents"] .bcol, body[data-view] .kpi {
   background: var(--glass);
@@ -71,4 +71,15 @@ nav button.active { background: rgb(255 255 255 / .09); }
 @media (prefers-reduced-transparency: reduce) {
   :root { --glass: #1c1c1e; --glass-filter: none; }
   body::before { content: none; }
+}
+
+/* Only floating chrome samples the scene behind it. */
+body.authed :is(.card, .panel, .kpi),
+body[data-view="incidents"] .bcol {
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  border-color: var(--line);
+  border-radius: var(--radius);
 }
