@@ -59,6 +59,14 @@ body[data-view="dashboard"] tbody tr:hover { background: rgb(255 255 255 / .025)
   #dashboard-view-bar .view-name { grid-column: 1; }
   #dashboard-view-bar > a:not(.chip) { grid-column: 2; grid-row: 1; justify-self: end; }
   #dashboard-view-bar .view-controls { grid-column: 1 / -1; }
+  #dashboard-view-bar:has(.view-save:not([open])) .view-controls { grid-column: 1; }
+  #dashboard-view-bar:has(.view-save:not([open])) .view-controls select { flex-basis: 0; }
+  #dashboard-view-bar .view-save:not([open]) { grid-column: 2; grid-row: 2; }
   #dashboard-view-bar .view-save { grid-column: 1 / -1; margin: 0; }
   #dashboard-view-bar .view-save:not([open]) summary { width: 100%; justify-content: center; }
+}
+
+@media (max-width: 360px) {
+  #dashboard-view-bar .view-controls button, #dashboard-view-bar .view-save summary { padding-inline: 8px; }
+  #dashboard-view-bar .view-controls select { padding-inline: 6px 0; }
 }
