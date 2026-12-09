@@ -62,7 +62,12 @@ nav button.active { background: rgb(255 255 255 / .09); }
 .login-brand b { font-size: 14px; font-weight: 650; letter-spacing: .13em; text-transform: uppercase; }
 .login h1 { margin-bottom: 16px; text-align: left; font: 600 38px/1.12 var(--sans); letter-spacing: -.05em; color: var(--ink); }
 .login input { background: rgb(9 9 11 / .68); border-color: rgb(255 255 255 / .19); }
-.login-footer { border-top: 1px solid var(--glass-border); padding-top: 10px; }
+.login-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0 12px; border-top: 1px solid var(--glass-border); padding-top: 12px; text-align: left; }
+.login-footer > p:first-child { flex-basis: 100%; }
+.login .credit { padding: 0; }
+.login form button[type="submit"]:enabled { background: var(--accent); color: var(--accent-ink); }
+.login .error:not(:empty) { padding: 8px 12px; border-inline-start: 2px solid var(--crit); color: var(--ink); background: var(--bg-2); }
 
 .login-footer p { margin: 0; color: var(--muted); font-size: 12px; }
 
