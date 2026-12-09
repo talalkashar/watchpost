@@ -2531,9 +2531,12 @@ function sessionsTable(rows, base, redraw, showUser = false) {
     toast("Session revoked");
     redraw();
   });
-  return table([...(showUser ? ["User"] : []), "Started", "Last seen", "Expires", el("span", { class: "sr-only" }, "Actions")],
+  const dates = [["Started", "created_at"], ["Last seen", "last_seen_at"], ["Expires", "expires_at"]];
+  return table([...(showUser ? ["User"] : []), ...dates.map(([label]) => label), el("span", { class: "sr-only" }, "Actions")],
     rows.map((r) => ({ cls: r.current ? "is-current" : "", cells: [
-      ...(showUser ? [r.username] : []), stamp(r.created_at), stamp(r.last_seen_at), stamp(r.expires_at),
+      ...(showUser ? [r.username] : []),
+      ...dates.map(([label, key]) => el("span", { class: "session-date" },
+        el("span", { class: "session-label", "aria-hidden": "true" }, label), stamp(r[key]))),
       el("span", { class: "session-actions" }, r.current ? pill("this browser", "st-ok") : null,
         can("analyst") ? el("button", { class: "danger", "aria-label": `Revoke session started ${fmtTime(r.created_at)}${showUser ? ` for ${r.username}` : ""}`, onclick: () => revoke(r) }, "Revoke") : null)] })),
     null, showUser ? "sessions sessions-users" : "sessions");
