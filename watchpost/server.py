@@ -7,7 +7,7 @@ import queue
 import mimetypes
 import re
 import sqlite3
-from http.cookies import SimpleCookie
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, unquote_plus, urlparse
@@ -170,7 +170,7 @@ def route(method, pattern, role="viewer", csrf=True):
 def body_json(req):
     try:
         data = json.loads(req.body or b"{}")
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+    except (ValueError, RecursionError):
         raise ApiError(400, "request body must be valid JSON")
     if not isinstance(data, dict):
         raise ApiError(400, "request body must be a JSON object")
@@ -210,10 +210,15 @@ def login_demo(req):
     """Enter the public live demo as the read-only viewer, without a password. Off unless SIEM_PUBLIC_DEMO=1."""
     if not req.app.config.public_demo:
         raise ApiError(404, "not found")
+    # An empty HTML form can carry no body. Browser demo entry still needs
+    # the JSON media type, which a foreign origin cannot send without preflight.
+    if ("Origin" in req.headers or "Sec-Fetch-Site" in req.headers) and not _one_json_content_type(req.headers):
+        raise ApiError(415, "Content-Type must be application/json")
     allowed, retry_after = req.app.demo_limiter.allow(req._client_ip())
     if not allowed:
         raise ApiError(429, f"too many demo sessions; retry in {retry_after} s")
-    token, csrf, user = auth.demo_session(req.conn, req.app.config.session_ttl_seconds)
+    req.cookie_max_age = min(req.cookie_max_age, auth.DEMO_SESSION_MAX_SECONDS)
+    token, csrf, user = auth.demo_session(req.conn, req.cookie_max_age)
     req.set_cookie = token
     return _masked_flag(req.conn, user, {"user": user, "csrf_token": csrf, "demo_session": True})
 
@@ -381,6 +386,18 @@ def _seed(value):
     return value
 
 
+def _decimal_param(value, minimum, maximum, message):
+    if value.isdecimal():
+        try:
+            number = int(value)
+        except ValueError:  # The interpreter limits the length of decimal conversions.
+            pass
+        else:
+            if minimum <= number <= maximum:
+                return number
+    raise ApiError(400, message)
+
+
 def _one_json_content_type(headers):
     """Exactly one Content-Type whose media type is application/json.
 
@@ -441,7 +458,7 @@ def ingest_json(req):
     """
     try:
         data = json.loads(req.body or b"null")
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+    except (ValueError, RecursionError):
         raise ApiError(400, "request body must be valid JSON")
     source, synthetic = "api", False
     if isinstance(data, dict) and "events" in data:
@@ -462,10 +479,10 @@ def ingest_upload(req):
     if not text.strip():
         raise ApiError(400, "upload is empty")
     year = req.query.get("year")
-    if year is not None and not (year.isdigit() and 2000 <= int(year) <= 2100):
-        raise ApiError(400, "year must be between 2000 and 2100")
+    if year is not None:
+        year = _decimal_param(year, 2000, 2100, "year must be between 2000 and 2100")
     return _ingest(req, text, req.query.get("format", "auto"), req.query.get("source", "upload"),
-                   _upload_synthetic(req), int(year) if year else None)
+                   _upload_synthetic(req), year)
 
 
 def _upload_synthetic(req):
@@ -1127,13 +1144,13 @@ def rule_backtest(req, rule_id):
     """
     try:
         params = json.loads(req.query.get("params") or "{}")
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         raise ApiError(400, "params must be a JSON object")
     days = req.query.get("days", str(backtest_mod.DEFAULT_WINDOW_DAYS))
-    if not days.isdigit() or not 1 <= int(days) <= backtest_mod.MAX_WINDOW_DAYS:
-        raise ApiError(400, f"days must be an integer between 1 and {backtest_mod.MAX_WINDOW_DAYS}")
+    days = _decimal_param(days, 1, backtest_mod.MAX_WINDOW_DAYS,
+                          f"days must be an integer between 1 and {backtest_mod.MAX_WINDOW_DAYS}")
     _backtest_quota(req, req.app.backtest_limiter)
-    return improve.preview_backtest(req.conn, rule_id, params, int(days))
+    return improve.preview_backtest(req.conn, rule_id, params, days)
 
 
 @route("POST", r"/api/rules/([a-z_]+)/suppressions", role="analyst")
@@ -1449,14 +1466,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_TRACE(self):
         self._method_not_routed()
 
+    def _request_target(self):
+        try:
+            return urlparse(self.path)
+        except ValueError:
+            self.send_error(400)
+            return None
+
     def _method_not_routed(self):
         """PUT, PATCH, DELETE, OPTIONS, and TRACE are not routes.
 
         The base handler would answer 501 as HTML without the security headers.
         A body is not read, so the connection closes.
         """
-        parsed = urlparse(self.path)
-        if self._rate_limited(parsed.path):
+        parsed = self._request_target()
+        if parsed is None or self._rate_limited(parsed.path):
             return
         self.close_connection = True
         extra = {"Cache-Control": "no-store", "Connection": "close"}
@@ -1510,6 +1534,10 @@ class Handler(BaseHTTPRequestHandler):
         token = lengths[0].strip()
         if len(lengths) != 1 or not token.isascii() or not token.isdigit():
             return "invalid Content-Length"
+        token = token.lstrip("0") or "0"
+        limit = self.app.config.max_upload_bytes
+        if len(token) > len(str(limit)):
+            return limit + 1
         return int(token)
 
     def _unframed_post_message(self):
@@ -1544,10 +1572,17 @@ class Handler(BaseHTTPRequestHandler):
         length = self._content_length()
         if length > self.app.config.max_upload_bytes:
             raise ApiError(413, f"request body exceeds {self.app.config.max_upload_bytes} bytes")
-        return self.rfile.read(length)
+        body = self.rfile.read(length)
+        if len(body) != length:
+            self.close_connection = True
+            raise ApiError(400, "request body is incomplete")
+        return body
 
     def _session_token(self):
-        cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        try:
+            cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            return None
         morsel = cookie.get(SESSION_COOKIE)
         return morsel.value if morsel else None
 
@@ -1586,8 +1621,8 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def _handle(self):
-        parsed = urlparse(self.path)
-        if self._rate_limited(parsed.path):
+        parsed = self._request_target()
+        if parsed is None or self._rate_limited(parsed.path):
             return
         if self._reject_unframed_post():
             return
@@ -1597,6 +1632,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(parsed.path)
         self.status = 200
         self.set_cookie = None
+        self.cookie_max_age = self.app.config.session_ttl_seconds
         self.extra_headers = {}
         self.conn = None
         self.masker = None
@@ -1717,7 +1753,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(403, "viewer accounts are read-only")
         if self.command == "POST" and csrf:
             sent = self.headers.get("X-CSRF-Token", "")
-            if not hmac.compare_digest(sent, self.user["csrf"]):
+            if not sent.isascii() or not hmac.compare_digest(sent, self.user["csrf"]):
                 raise ApiError(403, "missing or invalid CSRF token")
 
     def _stream(self):
@@ -1778,7 +1814,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.app.config.secure_cookies:
             parts.append("Secure")
         if token:
-            parts.append(f"Max-Age={self.app.config.session_ttl_seconds}")
+            parts.append(f"Max-Age={self.cookie_max_age}")
         else:
             parts.append("Max-Age=0")
         return "; ".join(parts)

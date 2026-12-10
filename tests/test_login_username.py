@@ -77,7 +77,7 @@ class LoginUsernameTests(unittest.TestCase):
         self.assertEqual(row[0], 0)
 
     def test_short_and_non_string_match_the_unknown_user_response(self):
-        for username in ("ab", "", "a", None, 123, ["admin"]):
+        for username in ("ab", "", "a", "bad\ud800", None, 123, ["admin"]):
             with self.subTest(username=username):
                 self._login(username)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)

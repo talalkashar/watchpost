@@ -97,7 +97,8 @@ MAX_LEN = {"source": 64, "host": 128, "user": 128, "message": 2000, "raw": 4000}
 MAX_BYTES = 10 ** 15
 MAX_FUTURE = timedelta(days=1)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-_SOURCE_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
+_SOURCE_RE = re.compile(r"[A-Za-z0-9_.:\-]{1,64}")
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 class EventError(ValueError):
@@ -112,6 +113,8 @@ def clean_text(value, field, *, truncate=True):
         if value is None:
             return None
     text = _CONTROL.sub(" ", str(value)).strip()
+    if _SURROGATE.search(text):
+        raise EventError(f"{field} must be valid UTF-8 text")
     if not text or text == "-":
         return None
     if not truncate:
@@ -128,7 +131,7 @@ def stored_text(value, field):
 
 
 def validate_source(source):
-    if not source or not _SOURCE_RE.match(source):
+    if not isinstance(source, str) or not _SOURCE_RE.fullmatch(source):
         raise EventError("source must be 1-64 chars of letters, digits, _ . : -")
     return source
 
@@ -861,6 +864,8 @@ def parse_payload(text, fmt, default_source, year=None, now=None, max_events=200
             data = json.loads(text)
         except json.JSONDecodeError as exc:
             raise EventError(f"invalid JSON at line {exc.lineno} column {exc.colno}")
+        except (ValueError, RecursionError):
+            raise EventError("JSON exceeds parser limits") from None
         if isinstance(data, dict):
             if "events" in data:
                 data = data["events"]
@@ -873,7 +878,10 @@ def parse_payload(text, fmt, default_source, year=None, now=None, max_events=200
         items = list(enumerate(data, start=1))
     elif fmt == "csv":
         reader = csv.DictReader(io.StringIO(text))
-        items = [(n, {k: v for k, v in row.items() if k}) for n, row in enumerate(reader, start=2)]
+        try:
+            items = [(n, {k: v for k, v in row.items() if k}) for n, row in enumerate(reader, start=2)]
+        except csv.Error:
+            raise EventError(f"invalid CSV near line {reader.line_num}") from None
     else:
         items = [(n, line) for n, line in enumerate(text.splitlines(), start=1) if line.strip()]
 
@@ -887,7 +895,7 @@ def parse_payload(text, fmt, default_source, year=None, now=None, max_events=200
             if fmt == "jsonl":
                 try:
                     item = json.loads(item)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
                     raise EventError("line is not valid JSON")
             if fmt == "weblog" and isinstance(item, str) and item.lstrip().lower().startswith("#fields:"):
                 iis_fields = [part.lower() for part in item.split(":", 1)[1].split()]

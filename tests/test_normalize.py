@@ -1,6 +1,8 @@
+import csv
 import json
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 from watchpost import engine
 from watchpost.db import connect, init_schema
@@ -108,6 +110,21 @@ class AuthlogTests(unittest.TestCase):
 
 
 class PayloadTests(unittest.TestCase):
+    def test_csv_parser_errors_reject_the_upload(self):
+        limit = csv.field_size_limit(32)
+        try:
+            with self.assertRaisesRegex(EventError, "invalid CSV"):
+                parse_payload("message\n" + "x" * 33, "csv", "fixture")
+        finally:
+            csv.field_size_limit(limit)
+
+    def test_json_parser_limits_reject_a_file_or_one_jsonl_record(self):
+        with patch("watchpost.normalize.json.loads", side_effect=RecursionError):
+            with self.assertRaisesRegex(EventError, "parser limits"):
+                parse_payload("{}", "json", "fixture")
+            self.assertEqual(parse_payload("{}", "jsonl", "fixture"),
+                             ([], [{"index": 1, "reason": "line is not valid JSON"}]))
+
     def test_mixed_valid_and_invalid_reports_positions(self):
         text = '{"ts":"2026-09-15T10:00:00Z","type":"login"}\nnot json\n{"ts":"bad"}\n'
         events, rejections = parse_payload(text, "jsonl", "x", now=NOW)

@@ -3,6 +3,7 @@
 import gzip
 import json
 import os
+import stat
 import tempfile
 import threading
 import unittest
@@ -200,12 +201,27 @@ class TierTests(RetentionCase):
         self.assertEqual({t: (v["archives"], v["events"]) for t, v in tiers.items()}, {"warm": (1, 4), "cold": (1, 5), "deleted": (1, 2)})
         self.assertEqual(tiers["deleted"]["bytes"], 0)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX archive permissions")
+    def test_archive_files_are_private_in_both_tiers_and_after_thaw(self):
+        previous = os.umask(0o022)
+        try:
+            self.assertEqual(retention.run(self.conn, self.tiers)["errors"], [])
+            warm = self.tiers.archive_dir / self.archive(40)["file"]
+            cold = self.tiers.cold_dir / self.archive(70)["file"]
+            for file in (warm, cold):
+                self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+            retention.thaw(self.conn, self.tiers, day(70), "admin")
+            self.assertEqual(stat.S_IMODE((self.tiers.archive_dir / cold.name).stat().st_mode), 0o600)
+        finally:
+            os.umask(previous)
+
     def test_a_failed_copy_to_cold_leaves_the_warm_file(self):
-        with mock.patch.object(retention.shutil, "copyfile", side_effect=OSError("cold storage offline")), \
+        with mock.patch.object(retention.shutil, "copyfileobj", side_effect=OSError("cold storage offline")), \
                 self.assertLogs("watchpost.retention", "ERROR"):
             summary = retention.run(self.conn, self.tiers)
         self.assertEqual((summary["moved_to_cold"], len(summary["errors"])), (0, 2))
         self.assertEqual(self.archive(70)["tier"], "warm")
+        self.assertEqual(list(self.tiers.cold_dir.iterdir()), [])
         self.assertIn("cold storage offline", self.archive(70)["problem"])
         self.assertTrue((self.tiers.archive_dir / self.archive(70)["file"]).exists())
         self.assertEqual(retention.run(self.conn, self.tiers)["moved_to_cold"], 1)   # the 100-day file was deleted instead

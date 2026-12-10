@@ -57,6 +57,20 @@ class ViewerAccessTests(ServerTestCase):
         status, me, _ = self.viewer.get("/api/auth/me")
         self.assertEqual((status, me["user"]), (200, {"username": "viewer", "role": "viewer"}))
 
+    def test_anonymous_access_matches_the_public_route_list(self):
+        public = {
+            ("GET", "/api/auth/demo"): 200, ("GET", "/api/public/pulse"): 200,
+            ("GET", "/api/health"): 200, ("POST", "/api/auth/demo"): 200,
+            ("POST", "/api/auth/login"): 401, ("POST", "/api/auth/mfa"): 401,
+        }
+        for method, pattern, _, role, _ in server.ROUTES:
+            path = sample_path(pattern)
+            with self.subTest(method=method, path=path):
+                self.assertEqual(role == "public", (method, path) in public)
+                anon = self.client()  # Demo entry sets a cookie, so each route gets a fresh jar.
+                status = self.get_raw(anon, path)[0] if method == "GET" else anon.post(path)[0]
+                self.assertEqual(status, public.get((method, path), 401))
+
     def test_viewer_is_allowed_on_every_read_route(self):
         for method, pattern, _fn, role, _csrf in server.ROUTES:
             if method != "GET":

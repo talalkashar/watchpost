@@ -5,14 +5,57 @@ import io
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from email.message import Message
+from http.cookies import CookieError
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.helpers import ServerTestCase, VIEWER_PW
 from watchpost import health, simulate, stream
-from watchpost.server import SECURITY_HEADERS
+from watchpost.server import ApiError, Handler, SECURITY_HEADERS, body_json, ingest_json, rule_backtest
 
 
 class HttpSecurityTests(ServerTestCase):
+    def test_unparseable_cookie_is_treated_as_signed_out(self):
+        with patch("watchpost.server.SimpleCookie", side_effect=CookieError):
+            self.assertEqual(self.client().get("/api/auth/me")[0], 401)
+            self.assertEqual(self.client().get("/api/health")[0], 200)
+
+    def test_invalid_request_target_gets_a_private_client_error(self):
+        with patch("watchpost.server.urlparse", side_effect=ValueError):
+            for method in ("GET", "OPTIONS"):
+                status, body, headers = self.client().request(method, "/api/health")
+                self.assertEqual((status, body), (400, {"error": "Bad Request"}))
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertEqual(headers["Connection"], "close")
+
+    def test_content_length_is_bounded_before_integer_conversion(self):
+        req = SimpleNamespace(headers=Message(), app=self.app)
+        req.headers["Content-Length"] = "9" * 5000
+        self.assertGreater(Handler._content_length(req), self.config.max_upload_bytes)
+        req.headers.replace_header("Content-Length", "0" * 5000 + "12")
+        self.assertEqual(Handler._content_length(req), 12)
+
+    def test_non_ascii_csrf_header_gets_the_normal_denial(self):
+        analyst = self.client("analyst")
+        status, body, _ = analyst.post("/api/auth/logout", headers={"X-CSRF-Token": "é"})
+        self.assertEqual((status, body), (403, {"error": "missing or invalid CSRF token"}))
+        self.assertEqual(analyst.get("/api/auth/me")[0], 200)
+
+    def test_json_parser_limits_get_validation_responses(self):
+        request = SimpleNamespace(body=b"{}", query={})
+        with patch("watchpost.server.json.loads", side_effect=ValueError("decoder limit")):
+            for handler, args in ((body_json, ()), (ingest_json, ()), (rule_backtest, ("rule",))):
+                with self.subTest(handler=handler.__name__), self.assertRaises(ApiError) as caught:
+                    handler(request, *args)
+                self.assertEqual(caught.exception.status, 400)
+
+    def test_numeric_query_fields_report_validation_errors(self):
+        analyst = self.client("analyst")
+        self.assertEqual(analyst.post("/api/ingest/upload?year=%C2%B2", raw=b"source",
+                                      headers={"Content-Type": "text/plain"})[0], 400)
+        self.assertEqual(analyst.get("/api/rules/ssh_bruteforce/backtest?days=%C2%B2")[0], 400)
+
     def test_headers_on_secure_deployments_include_framework_errors(self):
         viewer = self.client("viewer")
         self.app.config.secure_cookies = True
