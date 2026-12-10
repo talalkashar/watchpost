@@ -380,6 +380,10 @@ def login(conn, username, password, ttl_seconds):
     """
     if not _password_is_login_shaped(password) or not isinstance(username, str) or not 3 <= len(username) <= 32:
         _reject_unknown_login(conn, password)
+    try:
+        username.encode()
+    except UnicodeEncodeError:
+        _reject_unknown_login(conn, password)
     user = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
     if user is None:
         _reject_unknown_login(conn, password)

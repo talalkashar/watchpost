@@ -5,11 +5,14 @@ is not one token of ASCII digits is 400 and the connection closes. The body is
 not read, and the leftover bytes are not the next request.
 """
 
+import io
 import json
 import socket
+from email.message import Message
 from pathlib import Path
 
 from tests.helpers import ADMIN_PW, ServerTestCase
+from watchpost.server import ApiError, Handler
 
 API = Path(__file__).resolve().parent.parent / "docs" / "API.md"
 
@@ -139,6 +142,18 @@ class RequestFramingTests(ServerTestCase):
     def test_comma_and_non_integer_content_length_close_unread(self):
         for value in (b"4, 2", b"abc", b"-1", b"+4", b"\xb2"):
             self._assert_invalid_length(b"Content-Length: " + value + b"\r\n")
+
+    def test_truncated_upload_is_refused_before_dispatch(self):
+        handler = Handler.__new__(Handler)
+        handler.app = self.app
+        handler.command = "POST"
+        handler.headers = Message()
+        handler.headers["Content-Length"] = "10"
+        handler.rfile = io.BytesIO(b"short")
+        with self.assertRaises(ApiError) as caught:
+            handler._read_body()
+        self.assertEqual(caught.exception.status, 400)
+        self.assertTrue(handler.close_connection)
 
     def test_content_length_still_frames_the_body(self):
         raw = exchange(self.port, (

@@ -199,6 +199,15 @@ class IngestTests(ServerTestCase):
         self.assertEqual(c.post("/api/ingest/upload?format=authlog", raw=b"\xff\xfe",
                                 headers={"Content-Type": "text/plain"})[0], 400)
 
+    def test_invalid_batch_sources_and_unencodable_record_text(self):
+        client = self.client("analyst")
+        for source in (["sensor"], "sensor\n"):
+            with self.subTest(source=source):
+                self.assertEqual(client.post("/api/ingest", {"source": source, "events": []})[0], 400)
+        records = [{"ts": recent(), "host": "bad\ud800"}, {"ts": recent(), "host": "valid"}]
+        status, result, _ = client.post("/api/ingest", records)
+        self.assertEqual((status, result["accepted"], result["rejected"]), (207, 1, 1))
+
     def test_body_size_limit(self):
         self.app.config.max_upload_bytes = 1000
         c = self.client("analyst")

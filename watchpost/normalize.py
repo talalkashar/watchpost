@@ -97,7 +97,8 @@ MAX_LEN = {"source": 64, "host": 128, "user": 128, "message": 2000, "raw": 4000}
 MAX_BYTES = 10 ** 15
 MAX_FUTURE = timedelta(days=1)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-_SOURCE_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
+_SOURCE_RE = re.compile(r"[A-Za-z0-9_.:\-]{1,64}")
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 class EventError(ValueError):
@@ -112,6 +113,8 @@ def clean_text(value, field, *, truncate=True):
         if value is None:
             return None
     text = _CONTROL.sub(" ", str(value)).strip()
+    if _SURROGATE.search(text):
+        raise EventError(f"{field} must be valid UTF-8 text")
     if not text or text == "-":
         return None
     if not truncate:
@@ -128,7 +131,7 @@ def stored_text(value, field):
 
 
 def validate_source(source):
-    if not source or not _SOURCE_RE.match(source):
+    if not isinstance(source, str) or not _SOURCE_RE.fullmatch(source):
         raise EventError("source must be 1-64 chars of letters, digits, _ . : -")
     return source
 

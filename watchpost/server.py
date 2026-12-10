@@ -1544,10 +1544,17 @@ class Handler(BaseHTTPRequestHandler):
         length = self._content_length()
         if length > self.app.config.max_upload_bytes:
             raise ApiError(413, f"request body exceeds {self.app.config.max_upload_bytes} bytes")
-        return self.rfile.read(length)
+        body = self.rfile.read(length)
+        if len(body) != length:
+            self.close_connection = True
+            raise ApiError(400, "request body is incomplete")
+        return body
 
     def _session_token(self):
-        cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        try:
+            cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            return None
         morsel = cookie.get(SESSION_COOKIE)
         return morsel.value if morsel else None
 

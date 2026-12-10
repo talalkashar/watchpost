@@ -36,8 +36,10 @@ import logging
 import math
 import os
 import shutil
+import tempfile
 import threading
 from collections import namedtuple
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -104,12 +106,25 @@ def _lines(path):
             yield json.loads(line)
 
 
-def _write(rows, path):
-    """Write rows as gzip JSON lines to a temporary file next to `path`. Returns (tmp path, facts about it)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+@contextmanager
+def _staged_archive(target):
+    """Publish an owner-only file after the caller has verified its contents."""
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    raw = tempfile.NamedTemporaryFile(dir=target.parent, prefix=".archive-", delete=False)
+    tmp = Path(raw.name)
+    try:
+        with raw:
+            yield raw
+            raw.flush()
+            os.fsync(raw.fileno())
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _write(rows, raw):
     facts = {"events": 0, "synthetic_events": 0, "first_id": None, "last_id": None, "first_ts": None, "last_ts": None}
-    with open(tmp, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as packed:
+    with gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as packed:
         for row in rows:
             record = dict(row)
             packed.write(json.dumps(record, sort_keys=True, separators=(",", ":")).encode() + b"\n")
@@ -119,23 +134,18 @@ def _write(rows, path):
             facts["last_id"] = record["id"]
             facts["first_ts"] = min(facts["first_ts"] or record["ts"], record["ts"])
             facts["last_ts"] = max(facts["last_ts"] or record["ts"], record["ts"])
-        packed.flush()
-        raw.flush()
-        os.fsync(raw.fileno())
-    return tmp, facts
+    raw.flush()  # Include the gzip trailer before the archive is read back.
+    return facts
 
 
 def _copy_checked(source, target, sha256):
     """Copy a file and prove the copy is the same before it replaces anything."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
-    shutil.copyfile(source, tmp)
-    with open(tmp, "rb") as handle:
-        os.fsync(handle.fileno())
-    if _sha256(tmp) != sha256:
-        tmp.unlink(missing_ok=True)
-        raise OSError("the copy does not match the original")
-    os.replace(tmp, target)
+    with _staged_archive(target) as raw:
+        with open(source, "rb") as handle:
+            shutil.copyfileobj(handle, raw)
+        raw.flush()
+        if _sha256(raw.name) != sha256:
+            raise OSError("the copy does not match the original")
 
 
 def _path(policy, row):
@@ -163,14 +173,12 @@ def _archive_day(conn, policy, day, summary):
     if manifest is None:
         path = policy.archive_dir / _file_name(day)
         rows = conn.execute("SELECT * FROM events WHERE ingested_at >= ? AND ingested_at < ? ORDER BY id", (start, end))
-        tmp, facts = _write(rows, path)
-        try:
+        with _staged_archive(path) as raw:
+            facts = _write(rows, raw)
+            tmp = Path(raw.name)
             if sum(1 for _ in _lines(tmp)) != facts["events"]:
                 raise OSError("the archive does not read back with the events that were written")
             sha256, size = _sha256(tmp), tmp.stat().st_size
-            os.replace(tmp, path)
-        finally:
-            tmp.unlink(missing_ok=True)
         with transaction(conn):
             conn.execute(
                 "INSERT INTO archives(day, tier, file, events, synthetic_events, first_id, last_id, first_ts, last_ts,"
