@@ -242,6 +242,7 @@ export function createStage(root, { onSelect = () => {}, stallMs = STALL_MS } = 
   const seen = new IntersectionObserver(([entry]) => { near = entry.isIntersecting; sync(); }, { rootMargin: "80px" });
   seen.observe(root);
   resize();
+  loadGlobe();
 
   const api = {
     data(next) {
@@ -258,10 +259,6 @@ export function createStage(root, { onSelect = () => {}, stallMs = STALL_MS } = 
       orbit?.data(rows(), hq());
       orbit?.highlight(city);
       sync();
-      if (!orbit && !failed) {
-        const later = window.requestIdleCallback || ((fn) => setTimeout(fn, 300));
-        later(() => loadGlobe(), { timeout: 1200 });
-      }
     },
     focus,
     cycleIncident,

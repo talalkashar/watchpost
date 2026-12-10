@@ -140,20 +140,29 @@ class AttackMapView {
     this.refreshMode();
   }
 
+  async mountStage() {
+    if (this.composite) return;
+    // The stage handles renderer errors and starts its own stall timer.
+    import("./orbit.js").catch(() => {});
+    const { createStage } = await import("./hero-stage.js");
+    if (this.combined && !this.life.signal.aborted) {
+      this.composite ??= createStage(this.combinedStage, { onSelect: selection => this.showCase(selection) });
+    }
+  }
+
   async loadInvestigation(retry = false) {
     if (!this.combined || this.fetching || this.life.signal.aborted || (!this.retry.hidden && !retry)) return;
     this.fetching = true;
     this.retry.hidden = true;
     if (!this.pulse) this.stageStatus.textContent = "Loading investigation…";
     try {
-      const [{ createStage }, pulse] = await Promise.all([
-        import("./hero-stage.js"), api("/api/dashboard/investigation", { signal: this.life.signal }),
+      const [pulse] = await Promise.all([
+        api("/api/dashboard/investigation", { signal: this.life.signal }), this.mountStage(),
       ]);
       if (this.life.signal.aborted || !this.combined) return;
       if (!Array.isArray(pulse?.graph?.nodes) || !Array.isArray(pulse?.graph?.edges) || !Array.isArray(pulse.arcs)) {
         throw new Error("The investigation response was incomplete. Please try again.");
       }
-      this.composite ??= createStage(this.combinedStage, { onSelect: selection => this.showCase(selection) });
       this.pulse = pulse;
       this.renderInvestigation();
     } catch (error) {

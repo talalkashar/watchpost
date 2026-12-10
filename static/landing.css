@@ -40,12 +40,11 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 .stage-flat { z-index: 1; display: flex; align-items: center; justify-content: center; transition: opacity 300ms ease-out; }
 .stage-flat .mk { cursor: pointer; }
 .stage-flat .worldmap .ml { font-size: 12px; }
-.stage-globe { z-index: 1; opacity: 0; transition: opacity 300ms ease-out; }
+.stage-globe { z-index: 1; opacity: 0; }
 .investigation-stage[data-render="globe"] .stage-globe { opacity: 1; }
 /* The flat map is only the no-WebGL fallback: before the globe is ready the stage shows its background alone. */
 .investigation-stage:not([data-render="flat"]) .stage-flat { opacity: 0; pointer-events: none; }
-.stage-globe :is(.orbit-surface, .orbit-beams, .orbit-scan, .orbit-sky, .orbit-limb) { display: block; }
-.stage-globe .orbit-sky { opacity: .08; }
+.stage-globe :is(.orbit-surface, .orbit-beams, .orbit-limb) { display: block; }
 .stage-globe .orbit-bearing { display: none; }
 .investigation-stage[data-render="flat"] .stage-globe { pointer-events: none; }
 .stage-caption { position: absolute; z-index: 4; left: 10px; top: 10px; right: 10px; margin: 0; pointer-events: none;

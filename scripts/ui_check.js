@@ -169,26 +169,28 @@ async function checkGraphIncident(page, width, incidentId, secondaryTouch) {
   ok(`${width}px selected graph incident opens its details`);
 }
 
+// These fixtures contain at most one incident, one high alert and one host.
+function paintedGraphMarks({ nodes, links }) {
+  const canvas = document.querySelector("canvas.graph-canvas");
+  const counts = [...document.querySelectorAll(".graph-counts b")].map(b => Number(b.textContent));
+  if (!canvas || counts[0] !== nodes || counts[1] !== links) return null;
+  const { width, height } = canvas;
+  const pixels = canvas.getContext("2d").getImageData(0, 0, width, height).data;
+  const colors = new Map([[0xbb99ff, "incident"], [0xffac61, "alert"], [0x5ce3ee, "host"]]);
+  const marks = {};
+  for (let y = 0; y < height; y += 2) for (let x = 0; x < width; x += 2) {
+    const i = 4 * (y * width + x);
+    if (pixels[i + 3] !== 255) continue;
+    const type = colors.get((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]);
+    if (type && !marks[type]) marks[type] = { x: x * canvas.clientWidth / width, y: y * canvas.clientHeight / height };
+  }
+  return Object.keys(marks).length === nodes ? marks : null;
+}
+
 async function checkRestoredGraph(ctx, width) {
   const page = await ctx.newPage();
   try {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.addInitScript(() => {
-      const proto = CanvasRenderingContext2D.prototype;
-      const { clearRect, drawImage } = proto;
-      proto.clearRect = function (...args) {
-        if (this.canvas.matches(".graph-canvas")) this.canvas.nodePaint = { finite: 0, invalid: 0 };
-        return clearRect.apply(this, args);
-      };
-      proto.drawImage = function (source, ...args) {
-        const result = drawImage.call(this, source, ...args);
-        // Node sprites share this canvas with the background dust tiles.
-        if (this.canvas.nodePaint && source.width === 96) {
-          this.canvas.nodePaint[args.every(Number.isFinite) ? "finite" : "invalid"]++;
-        }
-        return result;
-      };
-    });
     await page.route(/\/api\/graph(?:\?before=42)?$/, route => {
       const older = route.request().url().endsWith("before=42");
       const nodes = [{ id: 0, type: "incident", ref: older ? 1 : 2, severity: "high", label: "Case" },
@@ -204,13 +206,8 @@ async function checkRestoredGraph(ctx, width) {
     async function expectPaint(nodes, links, label) {
       const canvas = page.locator(".graph-canvas");
       await canvas.scrollIntoViewIfNeeded();
-      await page.waitForFunction(({ nodes, links }) => {
-        const counts = [...document.querySelectorAll(".graph-counts b")].map(b => Number(b.textContent));
-        const paint = document.querySelector(".graph-canvas")?.nodePaint;
-        return counts[0] === nodes && counts[1] === links && paint && (paint.invalid || paint.finite === nodes);
-      }, { nodes, links }, { timeout: 5000 });
-      const paint = await canvas.evaluate(c => c.nodePaint);
-      check(paint.finite === nodes && paint.invalid === 0, `${width}px ${label} draws ${nodes} finite nodes (${paint.finite} finite, ${paint.invalid} invalid)`);
+      await page.waitForFunction(paintedGraphMarks, { nodes, links }, { timeout: 5000 });
+      ok(`${width}px ${label} paints the ${nodes} visible node symbols`);
     }
     async function toggleAlerts() {
       if (!await alerts.isVisible()) await page.locator(".graph-key summary").click();
@@ -251,16 +248,8 @@ async function checkGraphTouch(browser, width, height, incidentId, gesture = "ta
     }));
     check(media.coarse, `${width}px touch media ${JSON.stringify(media)}`);
     check(!media.narrow, `${width}px touch check stays outside the phone layout`);
-    const point = await page.evaluate(() => {
-      const canvas = document.querySelector("canvas.graph-canvas");
-      const g = canvas.getContext("2d"), w = canvas.width, h = canvas.height, data = g.getImageData(0, 0, w, h).data;
-      let best = -1, bx = w / 2, by = h / 2;
-      for (let y = 0; y < h; y += 3) for (let x = 0; x < w; x += 3) {
-        const i = (y * w + x) * 4, score = Math.min(data[i], data[i + 1], data[i + 2]) * 4 + data[i + 3];
-        if (score > best) { best = score; bx = x; by = y; }
-      }
-      return { x: bx * canvas.clientWidth / w, y: by * canvas.clientHeight / h };
-    });
+    const painted = await page.waitForFunction(paintedGraphMarks, { nodes: 1, links: 0 });
+    const { incident: point } = await painted.jsonValue();
     const box = await page.locator("canvas.graph-canvas").boundingBox();
     const x = box.x + point.x, y = box.y + point.y;
     if (gesture === "hold") {
@@ -852,6 +841,10 @@ async function main() {
       check(!errors.length, `viewer: no JS errors${errors.length ? `: ${errors.join(" | ")}` : ""}`);
       await ctx.close();
     }
+    // The public fixture owns a second database. Retire the private server first.
+    const stopped = new Promise(resolve => server.proc.once("exit", resolve));
+    server.proc.kill("SIGTERM");
+    await stopped;
     await checkPublicDemo(browser);
   } finally {
     await browser.close();
@@ -943,6 +936,13 @@ async function checkSavedMap(browser, base, width, height) {
     await page.locator('.investigation-stage[data-render="globe"] canvas.orbit-surface').waitFor();
     await apply("");
     await expectRoutes(snapshot.arcs, "globe Default");
+    const frozen = await stage.locator(".orbit-beams").evaluate(async canvas => {
+      const bearing = canvas.parentElement.querySelector(".orbit-bearing");
+      const start = bearing.textContent, routes = canvas.toDataURL();
+      await new Promise(resolve => setTimeout(resolve, 300));
+      return bearing.textContent === start && routes === canvas.toDataURL();
+    });
+    check(frozen, `${width}px reduced motion holds the camera and route beams still`);
     await apply(saved);
     await expectRoutes(critical, "applied globe view");
     await Promise.all([page.waitForResponse("**/api/dashboard/investigation"), page.evaluate(() => Live.refreshSummary())]);
@@ -1085,7 +1085,7 @@ async function checkPublicDemo(browser) {
     for (const width of [320, 390, 1280, 1440, 2560]) {
       console.log(`\n== ${width}px, public demo landing ==`);
       const height = width === 320 ? 568 : width === 390 ? 844 : width === 2560 ? 1440 : 900;
-      const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: width < 761 });
+      const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: width < 761, deviceScaleFactor: width === 390 ? 3 : 1 });
       const page = await ctx.newPage();
       const errors = [];
       let demoPosts = 0;
@@ -1101,6 +1101,15 @@ async function checkPublicDemo(browser) {
 
       const combined = page.locator(".combined-view");
       await combined.locator('.investigation-stage[data-render="globe"] canvas.orbit-surface').waitFor();
+      async function checkResolution(canvases, name) {
+        const sharp = await canvases.evaluateAll(nodes => nodes.length > 0 && nodes.every(canvas => {
+          const scale = Math.min(devicePixelRatio, 2);
+          return canvas.width === Math.round(canvas.clientWidth * scale) &&
+            canvas.height === Math.round(canvas.clientHeight * scale);
+        }));
+        check(sharp, `${width}px ${name} uses the capped device resolution`);
+      }
+      await checkResolution(combined.locator(".stage-globe canvas"), "globe and routes");
       // One graph: the dashboard shows the globe alone, and the Graph page is the only graph.
       check(await combined.locator(".stage-switch, [data-stage-mode], .stage-halo").count() === 0,
         `${width}px the dashboard map has no Globe/Graph switch and no graph layer`);
@@ -1173,6 +1182,7 @@ async function checkPublicDemo(browser) {
         `${width}px Open full graph carries the selected incident #${chosen}`);
       await fullGraph.click();
       await page.locator("canvas.graph-canvas").waitFor();
+      await checkResolution(page.locator("canvas.graph-canvas"), "graph");
       await page.waitForFunction(n => {
         const tip = document.querySelector(".graph-tip");
         return tip && !tip.hidden && tip.textContent.includes(`Incident #${n}`);

@@ -1,3 +1,4 @@
+import { observeCanvasSize } from "./canvas-size.js";
 import { galaxyGroups } from "./graph-galaxy.js";
 import { createSpaceMap } from "./graph-space.js";
 import { limitCenter } from "./graph-camera.js";
@@ -40,7 +41,7 @@ const Graph = (() => {
     const shownTypes = new Set(Object.keys(types));
     let severity = "all", visible = [], links = [], selected = null, neighborhood = new Set();
     let width = 0, height = 0, zoom = 1, scale = 1, bounds, cx = 0, cy = 0;
-    let frame = 0, observer, drag = null, holdTimer = 0;
+    let frame = 0, stopSizing, drag = null, holdTimer = 0;
     let onScreen = false, elapsed = 0, previous = null;
     let lastTap = null, followingFit = true, flight = null, locked = null;
     const pointers = new Map(), controller = new AbortController(), signal = controller.signal;
@@ -196,13 +197,14 @@ const Graph = (() => {
       constrain(); requestDraw();
     }
 
-    function resize() {
-      const rect = stage.getBoundingClientRect();
-      if (width === rect.width && height === rect.height) return;
-      width = rect.width; height = rect.height;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    function resize(w = stage.clientWidth, h = stage.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, 2)) {
+      if (!w || !h) return;
+      const layoutChanged = width !== w || height !== h;
+      if (!layoutChanged && canvas.width === Math.round(w * dpr) && canvas.height === Math.round(h * dpr)) return;
+      width = w; height = h;
       canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+      if (!layoutChanged) { requestDraw(); return; }
       space.layout(activeGroups, width, height);
       starCount = Math.min(540, Math.ceil(width * height / 1700));
       fit();
@@ -423,10 +425,10 @@ const Graph = (() => {
     document.addEventListener("visibilitychange", wake, { signal });
     const intersection = new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; wake(); });
     intersection.observe(stage);
-    observer = new ResizeObserver(resize); observer.observe(stage);
+    stopSizing = observeCanvasSize(stage, resize);
     dispose = () => {
       saveCamera(cameraKey, { scale: scale * zoom, cx, cy, fit: followingFit, severity, types: [...shownTypes] });
-      onScreen = false; controller.abort(); observer.disconnect(); intersection.disconnect();
+      onScreen = false; controller.abort(); stopSizing(); intersection.disconnect();
       clearTimeout(holdTimer); cancelAnimationFrame(frame);
     };
     // "← Graph" from a detail page comes back to the same filters and camera (this tab only).

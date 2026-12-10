@@ -33,3 +33,11 @@ test("empty, singleton and collinear filters keep a finite camera", () => {
       Math.abs(n.y - c.y) * f.scale * f.maxZoom <= 270));
   }
 });
+
+test("the outermost incident stays reachable at the spiral map's maximum zoom", () => {
+  const frame = { left: 0, right: 1000, top: 0, bottom: 600, scale: 1 };
+  const edge = { x: 950, y: 570 };
+  const center = limitCenter(frame, [edge], 1000, 600, 8, edge.x, edge.y);
+  assert.ok(Math.abs(edge.x - center.x) < 1000 / 16);
+  assert.ok(Math.abs(edge.y - center.y) < 600 / 16);
+});

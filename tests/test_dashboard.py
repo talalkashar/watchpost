@@ -531,7 +531,7 @@ class OrbitGeometryTests(unittest.TestCase):
             root = Path(tmp)
             (root / "package.json").write_text('{"type":"module"}')
             shutil.copy(STATIC / "orbit.js", root)
-            shutil.copytree(STATIC / "vendor" / "three", root / "vendor" / "three")
+            shutil.copy(STATIC / "canvas-size.js", root)
             script = """
 import assert from "node:assert/strict";
 import { position, track } from "./orbit.js";
