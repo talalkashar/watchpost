@@ -864,6 +864,8 @@ def parse_payload(text, fmt, default_source, year=None, now=None, max_events=200
             data = json.loads(text)
         except json.JSONDecodeError as exc:
             raise EventError(f"invalid JSON at line {exc.lineno} column {exc.colno}")
+        except (ValueError, RecursionError):
+            raise EventError("JSON exceeds parser limits") from None
         if isinstance(data, dict):
             if "events" in data:
                 data = data["events"]
@@ -876,7 +878,10 @@ def parse_payload(text, fmt, default_source, year=None, now=None, max_events=200
         items = list(enumerate(data, start=1))
     elif fmt == "csv":
         reader = csv.DictReader(io.StringIO(text))
-        items = [(n, {k: v for k, v in row.items() if k}) for n, row in enumerate(reader, start=2)]
+        try:
+            items = [(n, {k: v for k, v in row.items() if k}) for n, row in enumerate(reader, start=2)]
+        except csv.Error:
+            raise EventError(f"invalid CSV near line {reader.line_num}") from None
     else:
         items = [(n, line) for n, line in enumerate(text.splitlines(), start=1) if line.strip()]
 
@@ -890,7 +895,7 @@ def parse_payload(text, fmt, default_source, year=None, now=None, max_events=200
             if fmt == "jsonl":
                 try:
                     item = json.loads(item)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
                     raise EventError("line is not valid JSON")
             if fmt == "weblog" and isinstance(item, str) and item.lstrip().lower().startswith("#fields:"):
                 iis_fields = [part.lower() for part in item.split(":", 1)[1].split()]

@@ -66,7 +66,9 @@ class PublicDemoTests(ServerTestCase):
         self.assertEqual(anon.post("/api/alerts/1/status", {"status": "resolved"})[0], 403)
 
     def test_demo_session_is_audited_and_short(self):
-        self.assertEqual(Client(self.base).post("/api/auth/demo")[0], 200)
+        status, _, headers = Client(self.base).post("/api/auth/demo")
+        self.assertEqual(status, 200)
+        self.assertIn("Max-Age=7200", headers["Set-Cookie"].split("; "))
         with sqlite3.connect(self.db_path) as conn:
             detail = conn.execute("SELECT detail FROM audit_log WHERE action = 'login' ORDER BY id DESC LIMIT 1").fetchone()[0]
             created, expires = conn.execute(
@@ -74,6 +76,22 @@ class PublicDemoTests(ServerTestCase):
         self.assertEqual(json.loads(detail), {"via": "public_demo"})
         from watchpost.db import parse_iso
         self.assertLessEqual((parse_iso(expires) - parse_iso(created)).total_seconds(), 7200 + 1)
+
+    def test_demo_cookie_respects_shorter_configured_lifetime(self):
+        self.config.session_ttl_seconds = 90
+        status, _, headers = self.client().post("/api/auth/demo")
+        self.assertEqual(status, 200)
+        self.assertIn("Max-Age=90", headers["Set-Cookie"].split("; "))
+
+    def test_browser_demo_entry_requires_json_even_for_an_empty_body(self):
+        client = self.client()
+        for metadata in ({"Origin": self.base}, {"Sec-Fetch-Site": "same-origin"}):
+            with self.subTest(metadata=metadata):
+                status, _, headers = client.post("/api/auth/demo", raw=b"", headers=metadata)
+                self.assertEqual(status, 415)
+                self.assertNotIn("Set-Cookie", headers)
+        self.assertEqual(client.post("/api/auth/demo", {}, headers={"Origin": self.base})[0], 200)
+        self.assertEqual(client.post("/api/auth/demo", raw=b"")[0], 200)
 
     def test_existing_demo_requires_public_mode_but_password_session_does_not(self):
         demo = self.client()
