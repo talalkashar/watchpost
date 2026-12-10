@@ -27,10 +27,6 @@
 #p-map[data-mode="3d"] :is(.orbit-surface, .orbit-beams) { display: block; }
 #p-map[data-mode="3d"] #map { pointer-events: none; }
 #p-map:not([data-mode="2d"]) #map svg { display: none; }
-.orbit-limb { display: none; position: absolute; pointer-events: none; }
-#p-map[data-mode="3d"] .orbit-limb { display: block; }
-.orbit-limb { left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%;
-  box-shadow: 0 0 0 1px #80b2c84a; }
 .orbit-beams { touch-action: none; cursor: grab; }
 .orbit-beams:active { cursor: grabbing; }
 .orbit-zoom, .orbit-motion, .orbit-caption, #map-side h3, .orbit-metrics dt,

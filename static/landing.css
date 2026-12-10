@@ -44,7 +44,7 @@ body.landing-on main { display: block; max-width: none; min-height: 100svh; marg
 .investigation-stage[data-render="globe"] .stage-globe { opacity: 1; }
 /* The flat map is only the no-WebGL fallback: before the globe is ready the stage shows its background alone. */
 .investigation-stage:not([data-render="flat"]) .stage-flat { opacity: 0; pointer-events: none; }
-.stage-globe :is(.orbit-surface, .orbit-beams, .orbit-limb) { display: block; }
+.stage-globe :is(.orbit-surface, .orbit-beams) { display: block; }
 .stage-globe .orbit-bearing { display: none; }
 .investigation-stage[data-render="flat"] .stage-globe { pointer-events: none; }
 .stage-caption { position: absolute; z-index: 4; left: 10px; top: 10px; right: 10px; margin: 0; pointer-events: none;

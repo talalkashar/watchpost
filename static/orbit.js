@@ -66,11 +66,16 @@ function earthSurface(gl, image) {
     gl.attachShader(program, shader);
     gl.deleteShader(shader);
   }
+  const atmosphereRadius = 1.035;
   attach(gl.VERTEX_SHADER, `#version 300 es
     uniform vec2 extent;
+    uniform mat3 basis;
     out vec2 disc;
+    out float sunlight;
     void main() {
-      disc = vec2((gl_VertexID % 2) * 2 - 1, (gl_VertexID / 2) * 2 - 1);
+      disc = ${atmosphereRadius} * vec2((gl_VertexID % 2) * 2 - 1, (gl_VertexID / 2) * 2 - 1);
+      // Project the atlas's fixed sun onto the limb as the camera rotates.
+      sunlight = dot(basis * vec3(disc, 0.), vec3(.49, .26, -.83));
       gl_Position = vec4(disc * extent, 0., 1.);
     }`);
   attach(gl.FRAGMENT_SHADER, `#version 300 es
@@ -78,19 +83,30 @@ function earthSurface(gl, image) {
     uniform mat3 basis;
     uniform sampler2D atlas;
     in vec2 disc;
+    in float sunlight;
     out vec4 pixel;
     void main() {
+      const float outer2 = ${atmosphereRadius} * ${atmosphereRadius};
+      const vec3 air = vec3(.30, .61, .96);
       float d = dot(disc, disc);
-      if (d > 1.) discard;
+      if (d >= outer2) discard;
+      float strength = mix(.13, .55, smoothstep(-.35, .45, sunlight));
       float z = sqrt(max(0., 1. - d));
       vec3 n = basis * vec3(disc, z);
       vec2 uv = vec2(atan(-n.z, n.x) / 6.2831853 + .5, asin(clamp(n.y,-1.,1.)) / 3.14159265 + .5);
       vec2 dx = dFdx(uv), dy = dFdy(uv);
+      float coverage = clamp((1. - d) / max(fwidth(d), .00001), 0., 1.);
+      if (d >= 1.) {
+        float fade = (outer2 - d) / (outer2 - 1.);
+        float alpha = strength * fade * fade;
+        pixel = vec4(air * alpha, alpha);
+        return;
+      }
       dx.x -= round(dx.x); dy.x -= round(dy.x);
       vec3 terrain = textureGrad(atlas, uv, dx, dy).rgb;
-      float rim = pow(1. - z, 3.8);
-      float coverage = clamp((1. - d) / max(fwidth(d), .00001), 0., 1.);
-      pixel = vec4((terrain + rim * vec3(.14,.28,.42)) * coverage, coverage);
+      float grazing = 1. - z;
+      float alpha = strength * (grazing * grazing) * (grazing * grazing);
+      pixel = vec4(air * alpha, alpha) + (1. - alpha) * vec4(terrain, 1.) * coverage;
     }`);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error("Earth shader unavailable");
@@ -152,14 +168,12 @@ export async function createOrbit(stage, gl, { select, drag, lost, overheadChang
     const ctx = overlay.getContext("2d");
     const listeners = new AbortController();
     const on = (node, type, fn, options) => node.addEventListener(type, fn, { signal: listeners.signal, ...options });
-    const limb = document.createElement("div");
-    limb.className = "orbit-limb";
     // The page keeps the wheel until the globe is engaged (clicked or tapped) or Ctrl/Cmd is held.
     const wheelHint = document.createElement("div");
     wheelHint.className = "orbit-wheel-hint";
     wheelHint.setAttribute("aria-hidden", "true");
     wheelHint.textContent = `${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl"} + scroll to zoom, or click the globe first`;
-    stage.prepend(limb, surface, overlay, wheelHint);
+    stage.prepend(surface, overlay, wheelHint);
     let width, height, radius, cx, cy;
     let lon = -17, lat = 31, flight = null, gesture = null, selected = null;
     let zoom = 1.18, targetZoom = zoom, reduced = false;
@@ -192,7 +206,6 @@ export async function createOrbit(stage, gl, { select, drag, lost, overheadChang
       const footprint = radius * 2 * Math.PI * surface.width / width;
       wantedAtlas = navigator.connection?.saveData ? 1024 :
         Math.min(maxAtlas, footprint > 2600 ? 4096 : footprint > 1024 ? 2048 : 1024);
-      limb.style.width = limb.style.height = `${2 * radius}px`;
     }
 
     function resize(w, h, dpr) {
@@ -538,7 +551,7 @@ export async function createOrbit(stage, gl, { select, drag, lost, overheadChang
         active = false;
         cancelAnimationFrame(raf); clearTimeout(hintTimer); stopSizing(); listeners.abort();
         gl.getExtension("WEBGL_lose_context")?.loseContext();
-        limb.remove(); surface.remove(); overlay.remove(); wheelHint.remove();
+        surface.remove(); overlay.remove(); wheelHint.remove();
       },
     };
   }
