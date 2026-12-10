@@ -27,11 +27,10 @@
 #p-map[data-mode="3d"] :is(.orbit-surface, .orbit-beams) { display: block; }
 #p-map[data-mode="3d"] #map { pointer-events: none; }
 #p-map:not([data-mode="2d"]) #map svg { display: none; }
-.orbit-sky, .orbit-limb { display: none; position: absolute; pointer-events: none; }
-#p-map[data-mode="3d"] :is(.orbit-sky, .orbit-limb) { display: block; }
-.orbit-sky { inset: -20px; background: url("/textures/orbit-sky.webp") center / cover; filter: grayscale(1); opacity: .12; }
+.orbit-limb { display: none; position: absolute; pointer-events: none; }
+#p-map[data-mode="3d"] .orbit-limb { display: block; }
 .orbit-limb { left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%;
-  box-shadow: 0 0 3px 1px #91c9ff99, 2px 0 11px 2px #498cf26b, 3px 0 30px 4px #3671b638; }
+  box-shadow: 0 0 0 1px #80b2c84a; }
 .orbit-beams { touch-action: none; cursor: grab; }
 .orbit-beams:active { cursor: grabbing; }
 .orbit-zoom, .orbit-motion, .orbit-caption, #map-side h3, .orbit-metrics dt,
@@ -143,12 +142,6 @@
     linear-gradient(var(--muted), var(--muted)) bottom right / 9px 1px, linear-gradient(var(--muted), var(--muted)) bottom right / 1px 9px;
   background-repeat: no-repeat; }
 
-/* God's-eye pass: scanlines, vignette, engagement and wheel hint. */
-.orbit-scan { display: none; position: absolute; inset: 0; pointer-events: none; z-index: 1;
-  background:
-    radial-gradient(ellipse 75% 70% at 50% 50%, transparent 55%, rgb(0 0 0 / .3) 100%),
-    repeating-linear-gradient(0deg, rgb(255 255 255 / .009) 0 1px, transparent 1px 3px); }
-#p-map[data-mode="3d"] .orbit-scan { display: block; }
 /* The page keeps vertical swipes until the globe is tapped; then drags steer it. */
 .orbit-beams { touch-action: pan-y; }
 .orbit-stage[data-engaged="true"] .orbit-beams { touch-action: none; }

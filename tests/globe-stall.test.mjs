@@ -25,12 +25,12 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const pulse = { hq: { name: "HQ", lat: 0, lon: 0 }, arcs: [], graph: { nodes: [], edges: [] }, latest: null };
 const fakeOrbit = () => ({ data() {}, highlight() {}, fit() {}, zoomBy() {}, state() {}, fly() {}, dispose() {} });
 
-function mount() {
+function mount(withData = true) {
   const box = { ...listeners(), replaceChildren() {}, querySelector: () => null };
   const root = { dataset: {}, ...listeners(), querySelector: () => box,
     getBoundingClientRect: () => ({ width: 400, height: 300 }) };
   const stage = createStage(root, { stallMs: 400 });
-  stage.data(pulse);
+  if (withData) stage.data(pulse);
   return { root, stage };
 }
 
@@ -40,9 +40,9 @@ test("a globe load that stops making progress falls back to the flat map", async
     signal.addEventListener("abort", () => { aborted = true; reject(signal.reason); });
   });
   const { root, stage } = mount();
-  await sleep(500);
+  await sleep(150);
   assert.equal(root.dataset.render, "loading");  // the stage stays dark while the globe is still expected
-  await sleep(600);
+  await sleep(450);
   assert.equal(root.dataset.render, "flat");
   assert.equal(root.dataset.failed, "true");
   assert.ok(aborted, "the stalled load is cancelled");
@@ -71,6 +71,16 @@ test("progress after the globe is ready does not start a fallback", async () => 
   assert.equal(root.dataset.render, "globe");
   report();  // later detail images report progress too
   await sleep(600);
+  assert.equal(root.dataset.render, "globe");
+  stage.dispose();
+});
+
+test("the globe can render while the investigation data is pending", async () => {
+  globalThis.orbitLoad = async () => fakeOrbit();
+  const { root, stage } = mount(false);
+  await sleep(50);
+  assert.equal(root.dataset.render, "globe");
+  stage.data(pulse);
   assert.equal(root.dataset.render, "globe");
   stage.dispose();
 });

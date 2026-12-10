@@ -11,3 +11,5 @@ The 4096 × 2048 WebPs use those same day and night originals. The cloud masks a
 The surface maps encode east and north terrain slopes and an ocean mask derived from the 5400 × 2700 GEBCO_08 elevation and bathymetry rasters. Imagery by Jesse Allen, NASA Earth Observatory, using GEBCO data produced by the British Oceanographic Data Centre. GEBCO places the data in the public domain and requests attribution. [NASA source rasters](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/topography-bathymetry-maps/) · [GEBCO terms](https://www.gebco.net/data-products/gridded-bathymetry/terms-of-use)
 
 `orbit-sky.webp` is an original procedural starfield for Watchpost, generated from seeded point stars and multiscale noise. It is distributed under the [repository MIT license](../../LICENSE).
+
+The three `earth-atlas` sizes combine the existing day, night, terrain slope, ocean and cloud maps under the fixed illustrative sun. The globe samples this single WebP and adds the view-dependent atmosphere in its shader.

@@ -18,19 +18,11 @@ function spiral(body, f, arm, offset = 0) {
   return [x * Math.cos(tilt) + y * Math.sin(tilt), y * Math.cos(tilt) - x * Math.sin(tilt)];
 }
 
-function dustTile(body, budget) {
-  const c = document.createElement("canvas");
-  c.width = c.height = body.radius > 180 ? 768 : body.radius > 55 ? 384 : 192;
-  const ctx = c.getContext("2d"), rand = randomSource(body.seed + 29);
+// Keep grain positions in the disc's coordinate system. Only project visible
+// grains, batching each light level into one fill at the current screen scale.
+function spiralDust(body, budget) {
+  const bands = [[], [], []], rand = randomSource(body.seed + 29);
   const jitter = () => rand() + rand() + rand() - 1.5;
-  ctx.setTransform(c.width / 2.4, 0, 0, c.height / 2.4, c.width / 2, c.height / 2);
-  ctx.save(); ctx.scale(1, .78);
-  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1.12);
-  for (const [stop, alpha] of [[0,.73],[.045,.35],[.14,.16],[.42,.065],[1,0]]) {
-    glow.addColorStop(stop, `hsl(${body.hue} 86% ${77 - stop * 35}% / ${alpha})`);
-  }
-  ctx.fillStyle = glow; ctx.fillRect(-1.2, -1.2, 2.4, 2.4); ctx.restore();
-  const grain = clamp(Math.sqrt(9000 / budget), 1, 2.2);
   for (let i = 0; i < budget; i++) {
     const t = rand(), f = rand() ** .78;
     let [x, y] = spiral(body, f, i % body.arms, jitter() * (.22 + f * .18));
@@ -43,11 +35,27 @@ function dustTile(body, budget) {
     } else {
       x += jitter() * .033; y += jitter() * .025;
     }
-    const light = rand() ** 2, size = (.0019 + light * .0048) * grain;
-    ctx.fillStyle = `hsl(${body.hue + 18 * jitter()} 78% ${53 + 39 * light}% / ${.21 + .75 * light})`;
-    ctx.fillRect(x, y, size, size);
+    const light = rand();
+    bands[light < .65 ? 0 : light < .93 ? 1 : 2].push(x, y);
   }
-  return c;
+  return bands;
+}
+
+function drawDust(ctx, body, x, y, scale, width, height, zoom) {
+  if (x + scale * 1.4 < 0 || x - scale * 1.4 > width ||
+      y + scale * 1.4 < 0 || y - scale * 1.4 > height) return;
+  const grain = clamp(body.radius / 130, .95, 1.35) * Math.min(1.8, Math.sqrt(zoom));
+  body.dust.forEach((points, level) => {
+    const r = (.48 + level * .26) * grain;
+    ctx.fillStyle = `hsl(${body.hue} 62% ${58 + level * 14}% / ${.42 + level * .22})`;
+    ctx.beginPath();
+    for (let i = 0; i < points.length; i += 2) {
+      const px = x + points[i] * scale, py = y + points[i + 1] * scale;
+      if (px < -r || px > width + r || py < -r || py > height + r) continue;
+      ctx.moveTo(px + r, py); ctx.arc(px, py, r, 0, tau);
+    }
+    ctx.fill();
+  });
 }
 
 // Small systems have room for an asymmetric composition. For a crowded map,
@@ -98,43 +106,29 @@ function arrange(bodies, width, height) {
   divide(bodies, 6, 6, width - 12, height - 32);
 }
 
-function starSprite(n, hue, loose) {
-  const c = document.createElement("canvas"); c.width = c.height = 96;
-  const ctx = c.getContext("2d");
-  ctx.translate(48, 48);
-  const halo = ctx.createRadialGradient(0,0,0,0,0,48);
-  halo.addColorStop(0, "#fff");
-  halo.addColorStop(.17, `hsl(${hue} 90% 82% / .91)`);
-  halo.addColorStop(.36, `hsl(${hue} 86% 64% / .24)`);
-  halo.addColorStop(.65, `hsl(${hue} 80% 60% / .055)`);
-  halo.addColorStop(1, "transparent");
-  ctx.fillStyle = halo; ctx.fillRect(-48,-48,96,96);
-  if (n.type === "incident") {
-    ctx.save(); ctx.rotate(.22); ctx.fillStyle = "#dffbffb0";
-    for (let i = 0; i < 4; i++) {
-      ctx.beginPath(); ctx.moveTo(-1.35,0); ctx.lineTo(0,i % 2 ? 21 : 32);
-      ctx.lineTo(1.35,0); ctx.fill(); ctx.rotate(tau / 4);
-    }
-    ctx.restore();
-  }
-  ctx.fillStyle = loose ? "#b6c6d1" : n.color;
+function drawNode(ctx, n, loose) {
+  const { px: x, py: y, r } = n;
+  ctx.fillStyle = loose ? "#a2b3c0" : n.color;
   ctx.beginPath();
-  if (n.type === "src_ip") ctx.rect(-6,-6,12,12);
+  if (n.type === "src_ip") ctx.rect(x - r * .8, y - r * .8, r * 1.6, r * 1.6);
   else if (n.type === "alert" || n.type === "host") {
     const sides = n.type === "alert" ? 4 : 6;
     for (let i = 0; i < sides; i++) {
       const a = i * tau / sides - tau / 4;
-      ctx.lineTo(Math.cos(a) * 8.5, Math.sin(a) * 8.5);
+      ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
     }
     ctx.closePath();
-  } else ctx.arc(0,0,8,0,tau);
-  ctx.fill(); ctx.fillStyle = "#f4fcff";
-  ctx.beginPath(); ctx.arc(0,0,n.type === "incident" ? 7.5 : 4,0,tau); ctx.fill();
-  return c;
+  } else ctx.arc(x, y, r, 0, tau);
+  ctx.fill();
+  if (n.type === "incident") {
+    ctx.beginPath(); ctx.arc(x, y, r + 2, 0, tau);
+    ctx.strokeStyle = `hsl(${n.hue} 55% 73%)`;
+    ctx.lineWidth = 1; ctx.stroke();
+  }
 }
 
 export function createSpaceMap(groups, edges) {
-  const owners = new Map(), witnesses = new Map(), sprites = new Map();
+  const owners = new Map(), witnesses = new Map();
   for (const {type,a,b} of edges) if (type === "evidence") {
     if (!witnesses.has(b)) witnesses.set(b, []);
     witnesses.get(b).push(a);
@@ -159,7 +153,7 @@ export function createSpaceMap(groups, edges) {
     usedHues.push(hue); g.hue = hue;
   }
   const shared = [...owners].filter(([, homes]) => homes.size > 1);
-  let bodies = [], tiles = new Map();
+  let bodies = [], dust = new Map();
   function layout(active, width, height) {
     if (!width || !height) return;
     bodies = [];
@@ -192,7 +186,7 @@ export function createSpaceMap(groups, edges) {
     }
     bodies.sort((a,b) => b.weight - a.weight || a.seed - b.seed);
     arrange(bodies, width, height);
-    const nextTiles = new Map();
+    const nextDust = new Map();
     function place(n, x, y) {
       n.x = n.pinned ? clamp(n.pinX * width, 0, width) : x;
       n.y = n.pinned ? clamp(n.pinY * height, 0, height) : y;
@@ -212,11 +206,11 @@ export function createSpaceMap(groups, edges) {
         place(n, b.x + site[0] * b.radius, b.y + site[1] * b.radius); n.hue = b.hue; n.depth = b.satellite ? .74 : 1;
         return site;
       });
-      const budget = Math.min(18000, Math.round(32000 * b.weight / totalWeight));
+      const budget = Math.ceil(Math.min(12000 * b.weight / totalWeight, b.radius * b.radius * .64));
       const key = [b.core.id, Math.round(b.radius), budget, ...b.members.map(n => n.id)].join("/");
-      b.tile = tiles.get(key) || dustTile(b, budget); nextTiles.set(key, b.tile);
+      b.dust = dust.get(key) || spiralDust(b, budget); nextDust.set(key, b.dust);
     }
-    tiles = nextTiles;
+    dust = nextDust;
     // Best of a few seeded sites keeps unassigned stars apart and outside the discs.
     const field = [];
     for (const n of loose) {
@@ -250,9 +244,8 @@ export function createSpaceMap(groups, edges) {
       }
     }
     for (const b of bodies) {
-      const size = b.radius * zoom * 2.4;
       ctx.globalAlpha = (b.satellite ? .77 : 1) * (selected ? 1 - .55 * focus : 1);
-      ctx.drawImage(b.tile, X(b.x)-size/2, Y(b.y)-size/2, size,size);
+      drawDust(ctx, b, X(b.x), Y(b.y), b.radius * zoom, width, height, zoom);
     }
     for (const n of visible) {
       n.px = X(n.x); n.py = Y(n.y);
@@ -269,10 +262,8 @@ export function createSpaceMap(groups, edges) {
     for (const n of visible) {
       const loose = !incident(n.group), lit = selected && neighborhood.has(n);
       ctx.globalAlpha = selected && !lit ? 1 - .78 * focus : loose && !lit ? .59 : 1;
-      const id = [n.type,n.hue,n.color,loose].join("/");
-      if (!sprites.has(id)) sprites.set(id, starSprite(n, n.hue, loose));
-      const half = n.r * (loose ? 4 : 5.3);
-      ctx.drawImage(sprites.get(id), n.px-half,n.py-half,half*2,half*2);
+      if (n.px < -16 || n.px > width + 16 || n.py < -16 || n.py > height + 16) continue;
+      drawNode(ctx, n, loose);
       if (n.pinned || n === selected || owners.get(n)?.size > 1) {
         ctx.beginPath(); ctx.arc(n.px,n.py,n.r+4,0,tau);
         ctx.strokeStyle = n === selected ? "#d0f3ff" : "#b1a6d5"; ctx.stroke();

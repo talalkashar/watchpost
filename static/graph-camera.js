@@ -23,7 +23,10 @@ export function limitCenter(frame, nodes, width, height, zoom, x, y) {
   const scale = frame.scale * zoom;
   const hw = width / (2 * scale), hh = height / (2 * scale);
   const { left, right, top, bottom } = frame;
-  const kx = (right - left) * keep, ky = (bottom - top) * keep;
+  // Beyond 2.5x the viewport can be smaller than 40% of the field.
+  // Keep the entire available span on the map so outer nodes remain reachable.
+  const kx = Math.min((right - left) * keep, 2 * hw);
+  const ky = Math.min((bottom - top) * keep, 2 * hh);
   x = clamp(x, left + kx - hw, right - kx + hw);
   y = clamp(y, top + ky - hh, bottom - ky + hh);
 
