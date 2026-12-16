@@ -12,7 +12,7 @@ test("a disc turns within its own outline and comes back around", () => {
   near(a * d - b * c, 1);
 });
 
-test("turning moves free stars, keeps hubs and pinned stars, and survives a new layout", () => {
+test("turning moves every body but pinned stars, and survives a new layout", () => {
   const nodes = [{ type: "incident", id: 0, ref: 1, caption: "Incident 1" },
     ...Array.from({ length: 6 }, (_, i) => ({ type: "alert", id: i + 1, ref: i + 1, caption: "Alert" }))];
   const edges = nodes.slice(1).map(a => ({ type: "membership", a, b: nodes[0] }));
@@ -24,7 +24,8 @@ test("turning moves free stars, keeps hubs and pinned stars, and survives a new 
   pinned.pinned = true; pinned.pinX = .25; pinned.pinY = .5;
   const hub = [nodes[0].x, nodes[0].y], before = [nodes[1].x, nodes[1].y];
   space.turn(1, 800, 600);
-  assert.deepEqual([nodes[0].x, nodes[0].y], hub);
+  const sway = Math.hypot(nodes[0].x - hub[0], nodes[0].y - hub[1]);
+  assert.ok(sway > 0 && sway < 40, "a hub drifts a little with the rest of the sky");
   assert.deepEqual([pinned.x, pinned.y], [200, 300]);
   assert.ok(Math.hypot(nodes[1].x - before[0], nodes[1].y - before[1]) > 5);
   const turned = [nodes[1].x, nodes[1].y];

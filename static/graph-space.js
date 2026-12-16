@@ -165,7 +165,7 @@ export function createSpaceMap(groups, edges) {
     usedHues.push(hue); g.hue = hue;
   }
   const shared = [...owners].filter(([, homes]) => homes.size > 1);
-  let bodies = [], dust = new Map(), angle = 0, view = "", layouts = 0;
+  let bodies = [], field = [], dust = new Map(), angle = 0, view = "", layouts = 0;
   const slots = new Map();
   function place(n, x, y, width, height) {
     n.x = n.pinned ? clamp(n.pinX * width, 0, width) : x;
@@ -173,17 +173,26 @@ export function createSpaceMap(groups, edges) {
   }
   function turn(next, width, height) {
     angle = next % tau;
+    // Whole harmonics of the turn, so nothing jumps when the angle wraps. Nearer
+    // discs travel further than distant ones as the viewpoint drifts past them.
+    const sway = Math.min(width, height) * .026;
+    const sx = sway * Math.sin(angle * 2), sy = sway * .6 * Math.sin(angle * 3);
     for (const b of bodies) {
-      const [k, l, m, o] = b.turn = discTurn(discTilt(b), angle);
+      const near = .85 + .4 * (b.seed % 97) / 97;
+      b.vx = b.x + sx * near; b.vy = b.y + sy * near;
+      b.vr = b.radius * (1 + .045 * Math.sin(angle * 2 + b.seed % 7) - .045 * Math.sin(b.seed % 7));
+      place(b.core, b.vx, b.vy, width, height);
+      const [k, l, m, o] = b.turn = discTurn(discTilt(b), b.satellite ? angle * 2 : angle);
       b.members.forEach((n, i) => {
         const [u, v] = b.sites[i];
-        place(n, b.x + (k * u + l * v) * b.radius, b.y + (m * u + o * v) * b.radius, width, height);
+        place(n, b.vx + (k * u + l * v) * b.vr, b.vy + (m * u + o * v) * b.vr, width, height);
       });
     }
+    for (const n of field) place(n, n.homeX + sx * .7, n.homeY + sy * .7, width, height);
   }
   function layout(active, width, height) {
     if (!width || !height) return;
-    bodies = []; layouts++;
+    bodies = []; field = []; layouts++;
     const loose = [], seen = new Set(active.flatMap(g => g.shown));
     const satelliteSlots = Math.max(0, 5 - active.filter(incident).length);
     const bodyFor = (g, core, members, count, satellite) => {
@@ -217,7 +226,7 @@ export function createSpaceMap(groups, edges) {
     const totalWeight = bodies.reduce((s,b) => s + b.weight, 0);
     for (const b of bodies) {
       if (!b.satellite) { b.g.x = b.x; b.g.y = b.y; }
-      place(b.core, b.x, b.y, width, height); b.core.hue = b.hue; b.core.depth = b.satellite ? .86 : 1;
+      b.core.hue = b.hue; b.core.depth = b.satellite ? .86 : 1;
       const rand = randomSource(b.seed);
       for (let j = b.members.length - 1; j > 0; j--) {
         const k = Math.floor(rand() * (j + 1));
@@ -234,20 +243,19 @@ export function createSpaceMap(groups, edges) {
       b.dust = dust.get(key) || spiralDust(b, budget); nextDust.set(key, b.dust);
     }
     dust = nextDust;
-    turn(angle, width, height);
     // Best of a few seeded sites keeps unassigned stars apart and outside the discs.
-    const field = [];
     for (const n of loose) {
       const rand = randomSource(n.id * 701 + 47);
       let best = -Infinity, x, y;
       for (let i = 0; i < 30; i++) {
         const px = 12 + rand() * (width - 24), py = 16 + rand() * (height - 48);
         const clearance = Math.min(...bodies.map(b => Math.hypot(px-b.x,(py-b.y)/.76) - b.radius - 20),
-          ...field.map(m => Math.hypot(px-m.x,py-m.y)), 70);
+          ...field.map(m => Math.hypot(px-m.homeX,py-m.homeY)), 70);
         if (clearance > best) { best = clearance; x = px; y = py; }
       }
-      place(n, x, y, width, height); n.hue = 210; n.depth = .84; field.push(n);
+      n.homeX = x; n.homeY = y; n.hue = 210; n.depth = .84; field.push(n);
     }
+    turn(angle, width, height);
   }
 
   function draw(ctx, {active, visible, links, selected, neighborhood, width, height, zoom, cx, cy, focus}) {
@@ -269,7 +277,7 @@ export function createSpaceMap(groups, edges) {
     }
     for (const b of bodies) {
       ctx.globalAlpha = (b.satellite ? .77 : 1) * (selected ? 1 - .55 * focus : 1);
-      drawDust(ctx, b, X(b.x), Y(b.y), b.radius * zoom, width, height, zoom);
+      drawDust(ctx, b, X(b.vx), Y(b.vy), b.vr * zoom, width, height, zoom);
     }
     for (const n of visible) {
       n.px = X(n.x); n.py = Y(n.y);
@@ -314,7 +322,7 @@ export function createSpaceMap(groups, edges) {
       const above = titleY ?? y - radius * .68 - (subtitle ? 18 : 7);
       const below = y + radius * .76 + 14;
       const rows = subtitle ? 2 : 1;
-      const slot = [selected?.id, side, title, Math.round(x), Math.round(y)].join("/"), kept = slots.get(slot);
+      const slot = [selected?.id, side, title].join("/"), kept = slots.get(slot);
       if (kept === null) return false;
       const options = side ? [y-5, y+14] : [above, above - 12, above - 24, below, below + 18];
       for (const [i, base] of options.entries()) {
@@ -338,18 +346,18 @@ export function createSpaceMap(groups, edges) {
     }
     for (const b of bodies) {
       if (b.satellite) continue;
-      const x = X(b.x), y = Y(b.y), r = b.radius * zoom, g = b.g;
+      const x = X(b.vx), y = Y(b.vy), r = b.radius * zoom, g = b.g;
       if (x+r < 0 || x-r > width || y+r < 0 || y-r > height) continue;
       const count = `${g.alerts} alert${g.alerts === 1 ? "" : "s"} · ${g.entities} entit${g.entities === 1 ? "y" : "ies"}`;
       const ink = `hsl(${g.hue} 84% 77%)`;
       const title = g.root.caption.toUpperCase();
-      const titleY = b.titleY == null ? undefined : Y(b.titleY);
+      const titleY = b.titleY == null ? undefined : Y(b.titleY + b.vy - b.y);
       if (!compact && label(title,count,x,y,r,ink)) continue;
       const short = compact && ctx.measureText(title).width + 12 > (b.cellWidth || width) * zoom;
       label(short ? "#" + g.root.ref : title,"",x,y,r,ink,false,titleY);
     }
     for (const b of bodies) if (b.satellite && (!selected || neighborhood.has(b.core))) {
-      if (X(b.x) >= 0 && X(b.x) <= width) label(b.core.caption,"", X(b.x),Y(b.y),b.radius*zoom, "#a7c1cb");
+      if (X(b.vx) >= 0 && X(b.vx) <= width) label(b.core.caption,"", X(b.vx),Y(b.vy),b.radius*zoom, "#a7c1cb");
     }
     if (selected || zoom > 1.4) for (const n of visible) {
       if (!entity(n) || selected && !neighborhood.has(n) || bodies.some(b => b.core === n)) continue;

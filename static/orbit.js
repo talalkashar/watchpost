@@ -343,7 +343,7 @@ export async function createOrbit(stage, gl, { select, drag, lost, overheadChang
       hits = [];
       // Camera controls overlaid on the stage count as occupied label space.
       const base = stage.getBoundingClientRect();
-      const labels = [...stage.parentElement.querySelectorAll(".orbit-zoom, .orbit-motion")]
+      const labels = [...stage.parentElement.querySelectorAll(".orbit-zoom")]
         .map(n => n.getBoundingClientRect()).filter(r => r.width && r.top < base.bottom && r.bottom > base.top)
         .map(r => ({ x: r.left - base.left - 4, y: r.top - base.top - 4, w: r.width + 8, h: r.height + 8 }));
       function label(p, name, color, city, count) {
@@ -419,7 +419,7 @@ export async function createOrbit(stage, gl, { select, drag, lost, overheadChang
       if (!active) return;
       const dt = previous ? Math.min(.08, (now - previous)/1000) : 1/60;
       previous = now;
-      // Pause freezes every motion (rotation, comets, ripples) so the loop can go idle.
+      // A held globe freezes every motion (rotation, comets, ripples) so the loop can go idle.
       if (running) { phase += dt; lon += dt * 1.725; }
       if (zoom !== targetZoom) {
         zoom = reduced || Math.abs(targetZoom - zoom) < .001 ? targetZoom :

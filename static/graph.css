@@ -34,8 +34,6 @@ body[data-view="graph"] .graph-head h1 { margin: 0; font-size: clamp(25px, 2.45v
 .graph-camera button, .graph-level, .graph-type { font-family: var(--sans); cursor: pointer; }
 .graph-camera button { color: var(--ink); font-size: 16px; border: 0; background: transparent; min-width: 30px; padding: 3px 8px; border-radius: 0; }
 .graph-camera output { font: 11px var(--mono); text-align: center; min-width: 37px; color: var(--ink-2); }
-.graph-camera .graph-turn { border-right: 1px solid var(--hair); font-size: 12px; min-width: 54px; }
-.graph-camera .graph-turn[hidden] { display: none; }
 .graph-camera .graph-fit { border-left: 1px solid var(--hair); font-size: 12px; }
 .graph-camera button:hover, .graph-type:hover, .graph-level:hover { background: var(--raise); filter: none; }
 .graph-key { margin: 0; border: 0; border-left: 1px solid var(--hair); padding: 0; border-radius: 0; min-width: 0; }
