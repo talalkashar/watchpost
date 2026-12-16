@@ -41,7 +41,6 @@ class AttackMapView {
     const modeButton = (id, text) => el("button", { id, type: "button", "aria-pressed": "false" }, text);
     this.flatButton = modeButton("map-flat", "2D");
     this.globeButton = modeButton("map-globe", "3D");
-    this.motionButton = el("button", { class: "orbit-motion", type: "button", hidden: true });
     const cameraButton = (label, text, action) => {
       const button = el("button", { type: "button", title: label, "aria-label": label }, text);
       on(button, "click", action);
@@ -60,7 +59,7 @@ class AttackMapView {
       el("div", { class: "mapwrap", id: "map" }),
       el("span", { class: "orbit-bearing", "aria-hidden": "true" }));
     const cameraTools = el("div", { class: "orbit-tools" }, this.zoomControls,
-      el("span", { class: "orbit-hint" }, "Tap to steer", el("br"), " Pinch to zoom"), this.motionButton);
+      el("span", { class: "orbit-hint" }, "Tap to steer", el("br"), " Pinch to zoom"));
     this.list = el("div", { class: "orbit-list" });
     this.detail = el("div", { class: "orbit-detail", "aria-live": "polite" });
     this.side = el("aside", { id: "map-side", "aria-label": "Attack routes" },
@@ -97,11 +96,7 @@ class AttackMapView {
     this.card.dataset.combined = "true";
     on(this.flatButton, "click", () => this.mode(false));
     on(this.globeButton, "click", () => this.mode(true));
-    on(this.motionButton, "click", () => {
-      this.running = !this.running;
-      if (this.running) this.select(null);
-      this.refreshMode();
-    });
+    this.life.signal.addEventListener("abort", () => clearTimeout(this.resting));
     on(this.motion, "change", () => {
       this.running = !this.motion.matches;
       this.mode(!this.motion.matches);
@@ -219,9 +214,12 @@ class AttackMapView {
       handedOff = true;
       this.orbit = await createOrbit(this.stage, gl, {
         select: city => this.select(city),
-        drag: () => { this.running = false; this.select(null); this.refreshMode(); },
+        drag: () => { this.select(null); this.rest(3500); },
         lost: () => this.fallback(),
-        overheadChanged: on => this.overheadButton.setAttribute("aria-pressed", String(on)),
+        overheadChanged: on => {
+          this.overheadButton.setAttribute("aria-pressed", String(on));
+          if (!on) this.rest(3500);
+        },
         signal,
       });
       if (signal.aborted) { this.orbit.dispose(); return; }
@@ -238,9 +236,22 @@ class AttackMapView {
 
   overhead() {
     const on = this.overheadButton.getAttribute("aria-pressed") !== "true";
-    if (on) { this.running = false; this.select(null); }
+    if (on) { this.select(null); this.rest(); }
     this.orbit?.overhead(on);
     this.refreshMode();
+  }
+
+  // The globe turns by itself. Steering or opening a source holds it for a moment;
+  // the overhead camera holds it until the view is left.
+  rest(delay) {
+    clearTimeout(this.resting);
+    this.running = false;
+    this.refreshMode();
+    if (delay) this.resting = setTimeout(() => {
+      if (this.overheadButton.getAttribute("aria-pressed") === "true") return;
+      this.running = !this.motion.matches;
+      this.refreshMode();
+    }, delay);
   }
 
   fallback() {
@@ -259,11 +270,7 @@ class AttackMapView {
     this.globeButton.setAttribute("aria-pressed", String(!flat));
     this.globeButton.disabled = !allowed;
     this.globeButton.title = this.failed ? "3D view unavailable on this device" : "Orbital globe";
-    this.motionButton.hidden = !this.active || this.motion.matches;
     this.zoomControls.hidden = !this.active;
-    this.motionButton.textContent = this.running ? "Pause orbit" : "Resume orbit";
-    this.motionButton.title = this.motionButton.textContent;
-    this.motionButton.dataset.running = String(this.running);
     this.stage.querySelector(".orbit-bearing").hidden = !this.active;
     this.orbit?.state(this.active && this.near && !document.hidden, this.running, this.motion.matches);
     if (!this.combined && allowed && this.wantGlobe && this.near && !document.hidden && !this.orbit && !this.loading) this.load();
@@ -272,8 +279,8 @@ class AttackMapView {
   select(city) {
     this.selected = this.rows.find(r => r.city === city) || null;
     if (this.selected) {
-      this.running = false;
       this.orbit?.fly(this.selected);
+      this.rest(12000);
     }
     this.orbit?.highlight(this.selected?.city);
     this.paintDetail();

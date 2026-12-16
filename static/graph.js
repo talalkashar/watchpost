@@ -13,7 +13,8 @@ const Graph = (() => {
     src_ip: { name: "Source IP", plural: "Source IPs", color: "#75aaff" },
   };
   const severityColor = { critical: "#ff806f", high: "#ffac61", medium: "#f5db78", low: "#93b9ff", info: "#afc1d5" };
-  const TURN = Math.PI * 2 / 150000;  // one turn every two and a half minutes
+  const TURN = Math.PI * 2 / 110000;  // one turn in just under two minutes
+  const VOYAGE = 1 / 95000;           // a star takes this long to pass the viewer
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
   let dispose = null;
@@ -44,7 +45,7 @@ const Graph = (() => {
     let width = 0, height = 0, zoom = 1, scale = 1, bounds, cx = 0, cy = 0;
     let frame = 0, stopSizing, drag = null, holdTimer = 0;
     let onScreen = false, elapsed = 0, previous = null;
-    let turning = true, speed = 0, dirty = true, painted = 0;
+    let speed = 0, sky = 0, dirty = true, painted = 0;
     let lastTap = null, followingFit = true, flight = null, locked = null;
     const pointers = new Map(), controller = new AbortController(), signal = controller.signal;
     const mobile = matchMedia("(max-width: 760px)");
@@ -63,14 +64,8 @@ const Graph = (() => {
     stage.append(el("div", { class: "space-caption" }, el("b", {}, "Spiral galaxies"), sharedNote));
     const chip = (text, action, attrs = {}) => el("button", { type: "button", onclick: action, ...attrs }, text);
     const zoomBy = (factor) => zoomAt(width / 2, height / 2, factor);
-    const turnButton = chip("Pause", () => {
-      turning = !turning;
-      turnButton.textContent = turning ? "Pause" : "Play";
-      turnButton.setAttribute("aria-label", turning ? "Pause galaxy rotation" : "Resume galaxy rotation");
-      requestDraw();
-    }, { class: "graph-turn", "aria-label": "Pause galaxy rotation", hidden: Motion.reduced.matches });
     const camera = el("div", { class: "graph-camera", role: "group", "aria-label": "Graph camera" },
-      turnButton, chip("−", () => zoomBy(1 / 1.25), { "aria-label": "Zoom out" }), zoomText,
+      chip("−", () => zoomBy(1 / 1.25), { "aria-label": "Zoom out" }), zoomText,
       chip("+", () => zoomBy(1.25), { "aria-label": "Zoom in" }),
       chip("Fit", () => { locked = null; select(null); fit(); }, { class: "graph-fit", "aria-label": "Fit graph to screen" }));
     const typeButtons = Object.entries(types).map(([key, t]) => {
@@ -214,7 +209,7 @@ const Graph = (() => {
       ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
       if (!layoutChanged) { requestDraw(); return; }
       space.layout(activeGroups, width, height);
-      starCount = Math.min(540, Math.ceil(width * height / 1700));
+      starCount = Math.min(1500, Math.ceil(width * height / 620));
       fit();
     }
 
@@ -263,20 +258,29 @@ const Graph = (() => {
       requestDraw();
     }
 
+    // The viewpoint travels slowly through a volume of stars while the sky wheels around it.
     function starField() {
-      const colors = ["", "#ddcfdc35", "#b3c6df59", "#e0eaff75"];
+      const reach = Math.hypot(width, height) / 2, roll = sky * 1.3;
+      const c = Math.cos(roll), s = Math.sin(roll);
       for (let i = 1; i <= starCount; i++) {
-        const layer = 1 + i % 3, size = .42 + layer * .27;
-        const px = width * ((i * .75487767 + Math.sin(i * 11) * .17) % 1) - cx * .06 * layer;
-        const py = height * ((i * .56984029 + Math.cos(i * 7) * .21) % 1) - cy * scale * .06 * layer;
-        ctx.fillStyle = colors[layer];
-        ctx.fillRect((px % width + width) % width, (py % height + height) % height, size, size);
+        const depth = 1 - ((i * .6180339887 + sky) % 1);       // 1 is far away, 0 is at the glass
+        const r = reach * .62 * Math.sqrt((i * .75487767) % 1) / (.16 + depth);
+        const a = i * 2.39996323, u = Math.cos(a) * r, v = Math.sin(a) * r, close = 1 - depth;
+        const x = width / 2 + u * c - v * s - cx * .12 * close;
+        const y = height / 2 + u * s + v * c - cy * scale * .12 * close;
+        if (x < -2 || x > width + 2 || y < -2 || y > height + 2) continue;
+        const size = .55 + close * close * 1.35;
+        ctx.globalAlpha = Math.min(1, close * 5, depth * 12) * (.22 + close * .5);
+        ctx.fillStyle = i % 7 ? i % 3 ? "#c9dcf5" : "#e8f1ff" : "#f0d9c8";
+        ctx.fillRect(x - size / 2, y - size / 2, size, size);
       }
+      ctx.globalAlpha = 1;
     }
 
     // The discs turn like the dashboard globe, and hold still while someone is inspecting.
+    // The sky behind them never stops.
     function drifting() {
-      return turning && !Motion.reduced.matches && !selected && !drag && !flight && zoom <= 1.4 && visible.length > 0;
+      return !Motion.reduced.matches && !selected && !drag && !flight && zoom <= 1.4 && visible.length > 0;
     }
 
     function draw(time) {
@@ -297,6 +301,7 @@ const Graph = (() => {
       }
 
       const step = Math.min(dt, 60);
+      if (!reduced) sky += step * VOYAGE;
       speed = reduced ? 0 : speed + ((drifting() ? 1 : 0) - speed) * Math.min(1, step / 180);
       if (speed > .01) space.turn(space.angle - speed * step * TURN, width, height);
 
@@ -310,7 +315,7 @@ const Graph = (() => {
         tip.style.top = (selected.py < height / 2 ? Math.max(6, height - h - 9) : 9) + "px";
       }
       if (flight || focus < 1) requestDraw();
-      else if (drifting() || speed > .01) requestDraw(true);
+      else if (!reduced) requestDraw(true);
     }
 
     function requestDraw(drift) {
@@ -440,7 +445,7 @@ const Graph = (() => {
     });
     mobile.addEventListener("change", () => { key.open = !mobile.matches; }, { signal });
     function wake() {
-      previous = null; turnButton.hidden = Motion.reduced.matches;
+      previous = null;
       cancelAnimationFrame(frame); frame = 0; requestDraw();
     }
     Motion.reduced.addEventListener("change", wake, { signal });
