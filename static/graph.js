@@ -13,6 +13,7 @@ const Graph = (() => {
     src_ip: { name: "Source IP", plural: "Source IPs", color: "#75aaff" },
   };
   const severityColor = { critical: "#ff806f", high: "#ffac61", medium: "#f5db78", low: "#93b9ff", info: "#afc1d5" };
+  const TURN = Math.PI * 2 / 150000;  // one turn every two and a half minutes
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
   let dispose = null;
@@ -43,6 +44,7 @@ const Graph = (() => {
     let width = 0, height = 0, zoom = 1, scale = 1, bounds, cx = 0, cy = 0;
     let frame = 0, stopSizing, drag = null, holdTimer = 0;
     let onScreen = false, elapsed = 0, previous = null;
+    let turning = true, speed = 0, dirty = true, painted = 0;
     let lastTap = null, followingFit = true, flight = null, locked = null;
     const pointers = new Map(), controller = new AbortController(), signal = controller.signal;
     const mobile = matchMedia("(max-width: 760px)");
@@ -61,8 +63,14 @@ const Graph = (() => {
     stage.append(el("div", { class: "space-caption" }, el("b", {}, "Spiral galaxies"), sharedNote));
     const chip = (text, action, attrs = {}) => el("button", { type: "button", onclick: action, ...attrs }, text);
     const zoomBy = (factor) => zoomAt(width / 2, height / 2, factor);
+    const turnButton = chip("Pause", () => {
+      turning = !turning;
+      turnButton.textContent = turning ? "Pause" : "Play";
+      turnButton.setAttribute("aria-label", turning ? "Pause galaxy rotation" : "Resume galaxy rotation");
+      requestDraw();
+    }, { class: "graph-turn", "aria-label": "Pause galaxy rotation", hidden: Motion.reduced.matches });
     const camera = el("div", { class: "graph-camera", role: "group", "aria-label": "Graph camera" },
-      chip("−", () => zoomBy(1 / 1.25), { "aria-label": "Zoom out" }), zoomText,
+      turnButton, chip("−", () => zoomBy(1 / 1.25), { "aria-label": "Zoom out" }), zoomText,
       chip("+", () => zoomBy(1.25), { "aria-label": "Zoom in" }),
       chip("Fit", () => { locked = null; select(null); fit(); }, { class: "graph-fit", "aria-label": "Fit graph to screen" }));
     const typeButtons = Object.entries(types).map(([key, t]) => {
@@ -266,9 +274,17 @@ const Graph = (() => {
       }
     }
 
+    // The discs turn like the dashboard globe, and hold still while someone is inspecting.
+    function drifting() {
+      return turning && !Motion.reduced.matches && !selected && !drag && !flight && zoom <= 1.4 && visible.length > 0;
+    }
+
     function draw(time) {
       frame = 0;
       if (!width || !height || !onScreen || document.hidden) return;
+      // Slow motion reads the same at 30 frames a second and costs half as much.
+      if (!dirty && time - painted < 30) { requestDraw(true); return; }
+      dirty = false; painted = time;
       const dt = previous === null ? 0 : time - previous;
       previous = time; elapsed += dt;
       const reduced = Motion.reduced.matches;
@@ -280,6 +296,10 @@ const Graph = (() => {
         constrain(); if (t === 1) flight = null;
       }
 
+      const step = Math.min(dt, 60);
+      speed = reduced ? 0 : speed + ((drifting() ? 1 : 0) - speed) * Math.min(1, step / 180);
+      if (speed > .01) space.turn(space.angle - speed * step * TURN, width, height);
+
       ctx.clearRect(0, 0, width, height);
       starField();
       const focus = selected && !reduced ? clamp((time - focusStart) / 160, 0, 1) : 1;
@@ -290,9 +310,11 @@ const Graph = (() => {
         tip.style.top = (selected.py < height / 2 ? Math.max(6, height - h - 9) : 9) + "px";
       }
       if (flight || focus < 1) requestDraw();
+      else if (drifting() || speed > .01) requestDraw(true);
     }
 
-    function requestDraw() {
+    function requestDraw(drift) {
+      if (drift !== true) dirty = true;
       if (!frame && onScreen && !document.hidden) frame = requestAnimationFrame(draw);
     }
     function hit(p) {
@@ -418,7 +440,7 @@ const Graph = (() => {
     });
     mobile.addEventListener("change", () => { key.open = !mobile.matches; }, { signal });
     function wake() {
-      previous = null;
+      previous = null; turnButton.hidden = Motion.reduced.matches;
       cancelAnimationFrame(frame); frame = 0; requestDraw();
     }
     Motion.reduced.addEventListener("change", wake, { signal });

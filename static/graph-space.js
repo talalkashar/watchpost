@@ -10,12 +10,22 @@ function randomSource(seed) {
   return () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
 }
 
+const discTilt = body => body.satellite ? .9 * Math.sin(body.seed) : .18 + .23 * Math.sin(body.seed);
+
 // Both the dust and the stars follow this inclined disc.
 function spiral(body, f, arm, offset = 0) {
   const a = body.seed + arm * tau / body.arms + f * (body.arms === 3 ? 4.9 : 3.5) + offset;
   const x = f * Math.cos(a), y = f * Math.sin(a) * .66;
-  const tilt = body.satellite ? .9 * Math.sin(body.seed) : .18 + .23 * Math.sin(body.seed);
+  const tilt = discTilt(body);
   return [x * Math.cos(tilt) + y * Math.sin(tilt), y * Math.cos(tilt) - x * Math.sin(tilt)];
+}
+
+// Turn the disc in its own plane: each star keeps to its ellipse and the outline never moves.
+export function discTurn(tilt, angle) {
+  const c = Math.cos(tilt), s = Math.sin(tilt), k = Math.cos(angle), q = Math.sin(angle);
+  const a = k * c - q * s / .66, b = -k * s - q * c / .66;
+  const d = .66 * q * c + k * s, e = k * c - .66 * q * s;
+  return [a * c + d * s, b * c + e * s, d * c - a * s, e * c - b * s];
 }
 
 // Keep grain positions in the disc's coordinate system. Only project visible
@@ -44,13 +54,15 @@ function spiralDust(body, budget) {
 function drawDust(ctx, body, x, y, scale, width, height, zoom) {
   if (x + scale * 1.4 < 0 || x - scale * 1.4 > width ||
       y + scale * 1.4 < 0 || y - scale * 1.4 > height) return;
+  const [a, b, c, d] = body.turn;
   const grain = clamp(body.radius / 130, .95, 1.35) * Math.min(1.8, Math.sqrt(zoom));
   body.dust.forEach((points, level) => {
     const r = (.48 + level * .26) * grain;
     ctx.fillStyle = `hsl(${body.hue} 62% ${58 + level * 14}% / ${.42 + level * .22})`;
     ctx.beginPath();
     for (let i = 0; i < points.length; i += 2) {
-      const px = x + points[i] * scale, py = y + points[i + 1] * scale;
+      const u = points[i], v = points[i + 1];
+      const px = x + (a * u + b * v) * scale, py = y + (c * u + d * v) * scale;
       if (px < -r || px > width + r || py < -r || py > height + r) continue;
       ctx.moveTo(px + r, py); ctx.arc(px, py, r, 0, tau);
     }
@@ -153,10 +165,25 @@ export function createSpaceMap(groups, edges) {
     usedHues.push(hue); g.hue = hue;
   }
   const shared = [...owners].filter(([, homes]) => homes.size > 1);
-  let bodies = [], dust = new Map();
+  let bodies = [], dust = new Map(), angle = 0, view = "", layouts = 0;
+  const slots = new Map();
+  function place(n, x, y, width, height) {
+    n.x = n.pinned ? clamp(n.pinX * width, 0, width) : x;
+    n.y = n.pinned ? clamp(n.pinY * height, 0, height) : y;
+  }
+  function turn(next, width, height) {
+    angle = next % tau;
+    for (const b of bodies) {
+      const [k, l, m, o] = b.turn = discTurn(discTilt(b), angle);
+      b.members.forEach((n, i) => {
+        const [u, v] = b.sites[i];
+        place(n, b.x + (k * u + l * v) * b.radius, b.y + (m * u + o * v) * b.radius, width, height);
+      });
+    }
+  }
   function layout(active, width, height) {
     if (!width || !height) return;
-    bodies = [];
+    bodies = []; layouts++;
     const loose = [], seen = new Set(active.flatMap(g => g.shown));
     const satelliteSlots = Math.max(0, 5 - active.filter(incident).length);
     const bodyFor = (g, core, members, count, satellite) => {
@@ -187,14 +214,10 @@ export function createSpaceMap(groups, edges) {
     bodies.sort((a,b) => b.weight - a.weight || a.seed - b.seed);
     arrange(bodies, width, height);
     const nextDust = new Map();
-    function place(n, x, y) {
-      n.x = n.pinned ? clamp(n.pinX * width, 0, width) : x;
-      n.y = n.pinned ? clamp(n.pinY * height, 0, height) : y;
-    }
     const totalWeight = bodies.reduce((s,b) => s + b.weight, 0);
     for (const b of bodies) {
       if (!b.satellite) { b.g.x = b.x; b.g.y = b.y; }
-      place(b.core, b.x, b.y); b.core.hue = b.hue; b.core.depth = b.satellite ? .86 : 1;
+      place(b.core, b.x, b.y, width, height); b.core.hue = b.hue; b.core.depth = b.satellite ? .86 : 1;
       const rand = randomSource(b.seed);
       for (let j = b.members.length - 1; j > 0; j--) {
         const k = Math.floor(rand() * (j + 1));
@@ -203,7 +226,7 @@ export function createSpaceMap(groups, edges) {
       b.sites = b.members.map((n,j) => {
         const f = Math.sqrt((Math.floor(j / b.arms) + .52 + rand() * .24) / Math.ceil(b.members.length / b.arms)) * .95;
         const site = spiral(b, f, j % b.arms, (rand() - .5) * .26);
-        place(n, b.x + site[0] * b.radius, b.y + site[1] * b.radius); n.hue = b.hue; n.depth = b.satellite ? .74 : 1;
+        n.hue = b.hue; n.depth = b.satellite ? .74 : 1;
         return site;
       });
       const budget = Math.ceil(Math.min(12000 * b.weight / totalWeight, b.radius * b.radius * .64));
@@ -211,6 +234,7 @@ export function createSpaceMap(groups, edges) {
       b.dust = dust.get(key) || spiralDust(b, budget); nextDust.set(key, b.dust);
     }
     dust = nextDust;
+    turn(angle, width, height);
     // Best of a few seeded sites keeps unassigned stars apart and outside the discs.
     const field = [];
     for (const n of loose) {
@@ -222,7 +246,7 @@ export function createSpaceMap(groups, edges) {
           ...field.map(m => Math.hypot(px-m.x,py-m.y)), 70);
         if (clearance > best) { best = clearance; x = px; y = py; }
       }
-      place(n, x,y); n.hue = 210; n.depth = .84; field.push(n);
+      place(n, x, y, width, height); n.hue = 210; n.depth = .84; field.push(n);
     }
   }
 
@@ -271,6 +295,9 @@ export function createSpaceMap(groups, edges) {
     }
     ctx.globalAlpha = 1;
     ctx.font = (width > 1500 ? 13 : 11) + "px ui-monospace, Menlo, monospace";
+    // Titles choose a spot when the view changes and keep it while the discs turn beneath them.
+    const nextView = [layouts, width, height, zoom, cx, cy].join("/");
+    if (view !== nextView) { view = nextView; slots.clear(); }
     const boxes = [], compact = width * height * zoom * zoom / Math.max(1,bodies.length) < 21000;
     function label(title, subtitle, x, y, radius, color, side = false, titleY) {
       const limit = Math.min(width - 20, 320);
@@ -287,11 +314,15 @@ export function createSpaceMap(groups, edges) {
       const above = titleY ?? y - radius * .68 - (subtitle ? 18 : 7);
       const below = y + radius * .76 + 14;
       const rows = subtitle ? 2 : 1;
-      for (const base of side ? [y-5, y+14] : [above, above - 12, above - 24, below, below + 18]) {
+      const slot = [selected?.id, side, title, Math.round(x), Math.round(y)].join("/"), kept = slots.get(slot);
+      if (kept === null) return false;
+      const options = side ? [y-5, y+14] : [above, above - 12, above - 24, below, below + 18];
+      for (const [i, base] of options.entries()) {
+        if (kept !== undefined && i !== kept) continue;
         const top = base - 12, bottom = base + (rows-1)*16 + 3;
-        if (top < 3 || bottom > height-26 || boxes.some(([mx,my,mw]) =>
-          left < mx+mw/2+3 && left+w > mx-mw/2-3 && base < my+16 && base+(rows-1)*16 > my-16)) continue;
-        if (visible.some(n => n.px+n.r+2 > left && n.px-n.r-2 < left+w && n.py+n.r > top && n.py-n.r < bottom)) continue;
+        if (kept === undefined && (top < 3 || bottom > height-26 || boxes.some(([mx,my,mw]) =>
+          left < mx+mw/2+3 && left+w > mx-mw/2-3 && base < my+16 && base+(rows-1)*16 > my-16))) continue;
+        if (kept === undefined && visible.some(n => n.px+n.r+2 > left && n.px-n.r-2 < left+w && n.py+n.r > top && n.py-n.r < bottom)) continue;
         for (const [i,line] of [title,subtitle].slice(0,rows).entries()) {
           const baseline = base + i*16;
           const textX = side ? left + 3 : left + (w - ctx.measureText(line).width) / 2;
@@ -299,8 +330,10 @@ export function createSpaceMap(groups, edges) {
           ctx.fillStyle = i ? "#acbac5" : color; ctx.fillText(line,textX,baseline);
           boxes.push([left+w/2,baseline,w]);
         }
+        slots.set(slot, i);
         return true;
       }
+      slots.set(slot, null);
       return false;
     }
     for (const b of bodies) {
@@ -326,5 +359,5 @@ export function createSpaceMap(groups, edges) {
     ctx.canvas.dataset.labels = JSON.stringify(boxes);
     ctx.restore();
   }
-  return { shared, owners, layout, draw };
+  return { shared, owners, layout, turn, draw, get angle() { return angle; } };
 }
