@@ -209,7 +209,7 @@ const Graph = (() => {
       ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
       if (!layoutChanged) { requestDraw(); return; }
       space.layout(activeGroups, width, height);
-      starCount = Math.min(1500, Math.ceil(width * height / 620));
+      starCount = Math.min(2600, Math.ceil(width * height / 260));
       fit();
     }
 
@@ -263,14 +263,15 @@ const Graph = (() => {
       const reach = Math.hypot(width, height) / 2, roll = sky * 1.3;
       const c = Math.cos(roll), s = Math.sin(roll);
       for (let i = 1; i <= starCount; i++) {
-        const depth = 1 - ((i * .6180339887 + sky) % 1);       // 1 is far away, 0 is at the glass
-        const r = reach * .62 * Math.sqrt((i * .75487767) % 1) / (.16 + depth);
-        const a = i * 2.39996323, u = Math.cos(a) * r, v = Math.sin(a) * r, close = 1 - depth;
+        const h1 = Math.sin(i * 12.9898) * 43758.5453, h2 = Math.sin(i * 78.233) * 24634.6345, h3 = Math.sin(i * 39.425) * 15731.743;
+        const depth = 1 - ((h3 - Math.floor(h3) + sky) % 1);   // 1 is far away, 0 is at the glass
+        const r = reach * .5 * Math.sqrt(h1 - Math.floor(h1)) / (.3 + depth);
+        const a = (h2 - Math.floor(h2)) * 6.2831853, u = Math.cos(a) * r, v = Math.sin(a) * r, close = 1 - depth;
         const x = width / 2 + u * c - v * s - cx * .12 * close;
         const y = height / 2 + u * s + v * c - cy * scale * .12 * close;
         if (x < -2 || x > width + 2 || y < -2 || y > height + 2) continue;
-        const size = .55 + close * close * 1.35;
-        ctx.globalAlpha = Math.min(1, close * 5, depth * 12) * (.22 + close * .5);
+        const size = .85 + close * close * 1.9;
+        ctx.globalAlpha = Math.min(1, close * 5, depth * 12) * (.42 + close * .55);
         ctx.fillStyle = i % 7 ? i % 3 ? "#c9dcf5" : "#e8f1ff" : "#f0d9c8";
         ctx.fillRect(x - size / 2, y - size / 2, size, size);
       }
