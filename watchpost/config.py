@@ -311,6 +311,9 @@ class Config:
     syslog_tls_port: int = 6514
     syslog_plaintext: bool | None = None  # None: plaintext only when TLS is not configured
 
+    # Agent installers (agent_bundle.py): the CA certificate handed to agents. Default: ca.pem next to the database.
+    agent_ca: str | None = None
+
     def __post_init__(self):
         self.db_path = _coerce_db_path(self.db_path)
         self.host = _coerce_host("SIEM_HOST", self.host, "127.0.0.1")
@@ -376,6 +379,7 @@ class Config:
             demo_loop_speed=os.environ.get("SIEM_DEMO_LOOP_SPEED"),
             public_demo=os.environ.get("SIEM_PUBLIC_DEMO"),
             audit_key=os.environ.get("SIEM_AUDIT_KEY"),
+            agent_ca=os.environ.get("SIEM_AGENT_CA") or None,
             retention_hot_days=_days("SIEM_RETENTION_HOT_DAYS"),
             retention_warm_days=_days("SIEM_RETENTION_WARM_DAYS"),
             retention_total_days=_days("SIEM_RETENTION_TOTAL_DAYS"),

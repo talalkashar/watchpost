@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, unquote_plus, urlparse
 
-from . import (__version__, assets, attack, auth, case_record, dashboard_views, ecs, engine, entities, geo, graph, hunt, improve, incidents,
+from . import (__version__, agent_bundle, assets, attack, auth, case_record, dashboard_views, ecs, engine, entities, geo, graph, hunt, improve, incidents,
                masking, playbooks, portability, public, queries, report, retention, search_rules, sigma, simulate, sources, static_assets, storyline, stream,
                threat_intel, triage)
 from . import backtest as backtest_mod
@@ -1362,6 +1362,22 @@ def token_revoke(req, token_id):
     return {"ok": True}
 
 
+@route("GET", "/api/agents", role="admin")
+def agents(req):
+    return agent_bundle.overview(req.conn, req.app.config)
+
+
+@route("POST", "/api/agents/settings", role="admin")
+def agent_settings(req):
+    return agent_bundle.save_settings(req.conn, req.app.config, body_json(req), req.user["username"])
+
+
+@route("GET", "/api/agents/linux-installer", role="admin")
+def agent_linux_installer(req):
+    return Download(agent_bundle.linux_bundle(req.conn, req.app.config, req.user["username"]),
+                    "application/gzip", "watchpost-agent-linux.tar.gz")
+
+
 @route("GET", "/api/sessions", role="admin")
 def sessions(req):
     # ?user= folds ASCII case. The signed-in list does not.
@@ -1682,7 +1698,7 @@ class Handler(BaseHTTPRequestHandler):
         except ApiError as exc:
             self._send_error(exc.status, str(exc))
         except (auth.AuthError, queries.QueryError, improve.ChangeError, assets.AssetError,
-                sources.WindowError, masking.Unavailable) as exc:
+                sources.WindowError, masking.Unavailable, agent_bundle.AgentError) as exc:
             self._send_error(getattr(exc, "status", 400), str(exc))
         except OverflowError:
             # A path id or JSON integer past SQLite's signed 64-bit range. Not a Health incident.

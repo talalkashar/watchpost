@@ -302,6 +302,36 @@ RFC 3164 timestamps (`Sep 28 10:00:01`) have no year and no zone. Watchpost trea
 - **Bad batches:** when the server refuses a batch as invalid (400, 413, 415, or 422), the shipper logs the reason and skips that batch, so one malformed line cannot stall the file forever. The rejection reasons are also kept on the server under **Ingest > Recent batches**.
 - **Secrets:** the token comes from `$WATCHPOST_TOKEN` or `--token-file`, never from the command line, and it is never logged. The shipper refuses to send the token over plain HTTP to a non-loopback host unless you pass `--allow-insecure-http`.
 
+### Install it from the Admin page
+
+**Admin > Agent installers** downloads a bundle for Debian and Ubuntu: `shipper.py`, your CA certificate and an `install.sh`. The agents need an HTTPS address with a certificate from that CA. `scripts/tls_gateway.py` provides one without a reverse proxy: it passes log uploads on to Watchpost and refuses every other request, so the console stays private.
+
+1. Create a CA and a server certificate as in [Syslog over TLS](#1-create-the-certificates). No sender certificates are needed.
+2. Start both. On Windows, `.\start_live.ps1 -Shipper` does it with the files in `~\watchpost-tls`. Elsewhere:
+   ```bash
+   SIEM_AGENT_CA=/etc/watchpost-tls/ca.pem SIEM_TRUST_PROXY=1 ./start.sh
+   python3 scripts/tls_gateway.py --cert /etc/watchpost-tls/server.pem --key /etc/watchpost-tls/server.key   # port 8443
+   ```
+3. On the Admin page, enter the name in the server certificate and save. The page checks it against the certificate in use.
+4. Download the bundle, create an API token, and on each log source run:
+   ```bash
+   tar -xzf watchpost-agent-linux.tar.gz && cd watchpost-agent
+   sudo ./install.sh -auth -web -firewall -kernel
+   ```
+
+The installer checks the CA, the connection and the token before it installs anything, then creates and starts the `watchpost-shipper` service described below. The token is asked for and never part of the bundle. Run it again to change the logs.
+
+| Flag | Logs |
+|---|---|
+| `-auth` | `/var/log/auth.log` |
+| `-web` | nginx, Apache, Traefik and lighttpd access logs in the common or combined format, including those named in the nginx and Apache configuration |
+| `-firewall` | UFW and iptables lines |
+| `-kernel` | `/var/log/kern.log`. rsyslog also writes UFW lines there, so with `-firewall` they are sent once |
+| `-file PATH:FORMAT[:SOURCE]` | Any other log; repeatable |
+| `-from-start` | Also send what the logs already hold |
+
+The rest of this section sets the shipper up by hand.
+
 ### Create a token
 
 In Watchpost, sign in as admin and open **Admin > API tokens**, or call `POST /api/tokens` with `{"name": "web01-shipper"}`. The token is shown once and can only ingest. It cannot read data.

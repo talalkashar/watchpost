@@ -37,3 +37,5 @@ packages = ["watchpost"]
 [tool.hatch.build.targets.wheel.force-include]
 "static" = "watchpost/static"
 "samples" = "watchpost/samples"
+"scripts/shipper.py" = "watchpost/scripts/shipper.py"
+"deploy/agent-install.sh" = "watchpost/deploy/agent-install.sh"
