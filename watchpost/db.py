@@ -563,7 +563,8 @@ def _private_db_uri(path):
         pass  # Keep the operator's permissions on existing databases.
     else:
         try:
-            os.fchmod(fd, 0o600)  # Restore owner bits masked by a restrictive umask.
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)  # Restore owner bits masked by a restrictive umask. # Restore owner bits masked by a restrictive umask.
         finally:
             os.close(fd)
     # If the file disappears before SQLite opens it, fail instead of recreating it.

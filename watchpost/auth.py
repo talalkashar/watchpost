@@ -178,7 +178,8 @@ def _bootstrap_initial(conn, config, data_dir):
         path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         # Mode on open applies only when the file is created. A pre-existing looser file stays loose.
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as handle:
             handle.write("# Watchpost initial credentials. Store them safely, then delete this file.\n")
             for username, password in generated.items():
