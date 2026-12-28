@@ -2443,9 +2443,10 @@ async function health() {
 async function admin() {
   if (viewerRedirect()) return;
   if (!can("admin")) return render(el("p", {}, "Admins only."), el("p", {}, el("a", { href: "#dashboard" }, "← Dashboard")));
-  const result = await readView("admin", () => Promise.all([api("/api/tokens"), api("/api/audit"), api("/api/assets"), api("/api/audit/verify"), api("/api/sessions"), api("/api/retention"), api("/api/threat-intel")]));
+  const result = await readView("admin", () => Promise.all([api("/api/tokens"), api("/api/audit"), api("/api/assets"), api("/api/audit/verify"), api("/api/sessions"), api("/api/retention"), api("/api/threat-intel"),
+    api("/api/agents").catch((e) => { if (e.status === 404) return null; throw e; })]));  // 404: the server was not restarted after an update
   if (!result) return;
-  const [tokens, audit, inventory, chain, sessions, kept, intel] = result;
+  const [tokens, audit, inventory, chain, sessions, kept, intel, agents] = result;
   const tokenOut = el("div");
   const tokenForm = el("form", { class: "row" },
     el("label", {}, "Token name", el("input", { name: "name", required: true, maxlength: 64, placeholder: "e.g. web01-forwarder" })),
@@ -2510,6 +2511,7 @@ async function admin() {
       table(["Name", "Role / capabilities", "Prefix", "Created", "Expires", "Last used", "Status", ""], tokens.map((t) => ({ cells: [t.name, `${t.role}: ${t.capabilities.join(", ")}`, el("code", {}, `${t.prefix}…`), `${fmtTime(t.created_at)} by ${t.created_by}`, fmtTime(t.expires_at), fmtTime(t.last_used_at),
         t.revoked_at ? pill("revoked", "st-rejected") : t.expires_at && new Date(t.expires_at) <= new Date() ? pill("expired", "st-rejected") : pill("active", "st-ok"),
         t.revoked_at ? "" : el("button", { class: "danger", onclick: () => confirm(`Revoke token "${t.name}"?`) && guarded(async () => { await api(`/api/tokens/${t.id}/revoke`, { method: "POST" }); admin(); }) }, "Revoke")] })))),
+    agents ? agentsCard(agents) : null,
     el("div", { class: "card" }, el("h2", {}, "Sign-in sessions"),
       el("p", { class: "muted" }, "Revoking a session signs that browser out on its next request. Reset two-factor access if someone loses their authenticator."),
       sessionsTable(sessions, "/api/sessions", admin, true), resetForm),
@@ -2518,6 +2520,48 @@ async function admin() {
     el("div", { class: "card" }, el("h2", {}, "Audit log"), chainBadge(chain),
       table(["When", "Actor", "Action", "Target", "Detail"], audit.map((a) => ({ cells: [fmtTime(a.created_at), a.actor, a.action, a.target ?? "", el("code", {}, a.detail ?? "")] })))),
   );
+}
+
+// The saved values go into install.sh. The API key never does: the installer asks for it.
+function agentsCard(a) {
+  const card = el("div", { class: "card" });
+  const redraw = (next) => card.replaceWith(agentsCard(next));
+  const names = a.check.names.join(", ");
+  const [label, cls, note] = {
+    ok: ["TLS ready", "st-ok", `The server certificate is from this CA and is valid for ${a.fqdn}.`],
+    wrong_name: ["wrong name", "st-failing", `The server certificate is valid for ${names || "no name"}, not for ${a.fqdn}. If you made a new one, restart Watchpost to load it.`],
+    untrusted: ["wrong CA", "st-failing", "The running server certificate was not signed by this CA. If you made new certificates, restart Watchpost to load them."],
+    offline: ["not listening", "st-degraded", `Nothing answers over TLS on port ${a.port} of this server. Start Watchpost with start_live.ps1 -Shipper before installing agents.`],
+    not_set_up: ["not set up", "st-degraded", a.ca_found ? "Enter the name in the server certificate to create the installers." : `No CA certificate was found at ${a.ca_path}.`],
+  }[a.check.status];
+  const form = el("form", { class: "row" },
+    el("label", {}, "Fully qualified domain name", el("input", { name: "fqdn", required: true, maxlength: 253, size: 28, value: a.fqdn, placeholder: "siem.example.internal", autocomplete: "off", spellcheck: "false" })),
+    el("label", {}, "TLS port", el("input", { name: "port", type: "number", required: true, min: 1, max: 65535, value: a.port })),
+    el("label", {}, "Server IP (optional)", el("input", { name: "ip", maxlength: 45, size: 16, value: a.ip, placeholder: "192.168.1.10", autocomplete: "off" })),
+    el("button", { type: "submit" }, "Save"));
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const f = new FormData(form);
+    guarded(async () => {
+      redraw(await api("/api/agents/settings", { method: "POST", body: { fqdn: f.get("fqdn"), port: Number(f.get("port")), ip: f.get("ip") } }));
+      toast("Agent settings saved");
+    });
+  });
+  const ready = a.fqdn && a.ca_found && !["wrong_name", "untrusted"].includes(a.check.status);
+  card.append(
+    el("h2", {}, "Agent installers"),
+    el("p", { class: "muted" }, "Install the log shipper on a server in one step. The name must be the one in the server certificate. Agents whose DNS does not know that name use the server IP."),
+    form,
+    el("p", {}, pill(label, cls), " ", note),
+    el("div", { class: "row" },
+      ready ? el("a", { class: "button", href: "/api/agents/linux-installer", download: "" }, "Download installer for Linux")
+        : el("button", { disabled: true }, "Download installer for Linux"),
+      el("button", { disabled: true }, "Windows (not available yet)")),
+    ready ? el("div", {},
+      el("p", { class: "muted" }, `The bundle for ${a.fqdn} holds shipper.py, the CA certificate and install.sh. Create an API key above with the ingest capability, copy the bundle to the Linux server, then run:`),
+      el("pre", {}, "tar -xzf watchpost-agent-linux.tar.gz\ncd watchpost-agent\nsudo ./install.sh -auth -web -firewall -kernel"),
+      el("p", { class: "muted" }, "Keep only the log types you want: -auth (logins, SSH, sudo), -web (nginx, Apache, Traefik, lighttpd), -firewall (UFW, iptables), -kernel.")) : "");
+  return card;
 }
 
 // ---------- account security ----------

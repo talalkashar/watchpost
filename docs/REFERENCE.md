@@ -151,6 +151,7 @@ Then sign in as `admin`, open **Admin → Load demo data**.
 | `SIEM_LOGIN_RATE_BURST` / `SIEM_LOGIN_RATE_PER_MIN` | `10` / `10` | Token bucket for `POST /api/auth/login`, per client IP |
 | `SIEM_RATE_BURST` / `SIEM_RATE_PER_MIN` | `300` / `1200` | Token bucket for every other request (API and static), per client IP |
 | `SIEM_TRUST_PROXY` | `0` | `1` behind a local reverse proxy: on a loopback connection, the client IP is the last entry of the one `X-Forwarded-For` header. Two headers, or a value that is not an address, stay the peer |
+| `SIEM_AGENT_CA` | `ca.pem` next to the database | PEM CA certificate put into the agent installers on the Admin page |
 | `SIEM_THREAT_FEEDS` | unset (nothing is fetched) | Threat intelligence feeds to fetch: preset names and `name=https://...` pairs, comma-separated. See [Threat intelligence](#threat-intelligence) |
 | `SIEM_THREAT_FEED_MINUTES` | `360` | Minutes between fetches; at least 60 |
 | `SIEM_OTX_API_KEY` / `SIEM_OTX_DAYS` | unset / `30` | API key of an OTX account for the `otx` preset, and how many days of changed pulses to read |
